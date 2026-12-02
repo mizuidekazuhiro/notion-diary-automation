@@ -7,6 +7,7 @@ import pytest
 
 from tests.test_mail_preflight_flow import setup_publish
 from tests.test_today_advice_30d_pipeline import _summary
+from scripts.diary_generator import DIARY_PROMPT_VERSION
 from scripts.mail_preflight import preflight_report
 from scripts.mail_dedupe import build_mail_input_snapshot
 from scripts.location_features import extract_location_flags
@@ -31,6 +32,20 @@ def test_checked_diary_cannot_be_replaced_or_redated(monkeypatch):
     assert 'diary_evidence_mismatch' in codes(replace(row, diary='2026-03-19\n面談した。'))
     assert 'diary_claim_text_mismatch' in codes(replace(row, diary='2026-03-20\n協議して大きな成果を得た。'))
     assert 'diary_evidence_mismatch' in codes(replace(row, diary_input_hash='different-input'))
+
+
+def test_mail_preflight_accepts_saved_diary_interpretation(monkeypatch):
+    row, _, expense, risk = setup_publish(monkeypatch)
+    reflection = 'このペースなら、学習の習慣が着実にできてきたのかもしれない。'
+    text = row.target_date + '\n' + reflection
+    evidence = {'version': DIARY_PROMPT_VERSION, 'target_date': row.target_date, 'input_hash': 'input-v1',
+        'text_hash': hashlib.sha256(text.encode()).hexdigest(),
+        'inputs': {'Study Minutes': {'value': '25', 'certainty': 'recorded'}},
+        'claims': [{'text': reflection, 'sources': ['Study Minutes'], 'certainty': 'inferred'}]}
+    row = replace(row, diary=text, diary_input_hash='input-v1', diary_evidence_json=json.dumps(evidence))
+    mail = render_mail(row, expense_f_alert=expense, f_risk_alert=risk)
+    report = preflight_report(row, mail, expense_f=expense, f_risk=risk, run_id='test')
+    assert report['error_count'] == 0
 
 
 def test_source_status_change_invalidates_mail_but_timestamp_does_not():

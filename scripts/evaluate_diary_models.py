@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 import requests
 from publish.read_daily_log import parse_daily_log_payload
 from scripts.daily_job import build_diary_input_fields
-from scripts.diary_generator import _build_prompts, SENTENCE_FORMAT, diary_sources, validate_sentences
+from scripts.diary_generator import _build_prompts, SENTENCE_FORMAT, diary_response_errors, diary_sources
 from scripts.openai_chat_utils import chat_completion
 from apps.location_summary_writer.src import main as location_writer
 from scripts.notes_prompt_assets import load_notes_prompt_assets
@@ -173,7 +173,7 @@ def main() -> int:
                 saved_text = None
                 try:
                     text = chat_completion(model=model, system_prompt=system_prompt, user_prompt=user_prompt, response_format=response_format, usage_sink=usage)
-                    reasons = validate_sentences(json.loads(text).get("sentences"), source) if role == "diary" else []
+                    reasons = diary_response_errors(json.loads(text).get("sentences")) if role == "diary" else []
                     if role == "location":
                         normalized = location_writer.normalize_diary_output(text)
                         projected = location_writer.build_summary_property(

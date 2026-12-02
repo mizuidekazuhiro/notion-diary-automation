@@ -15,7 +15,6 @@ from scripts.evaluate_diary_models import notion_read, property_value, case_fiel
 from apps.location_summary_writer.src import main as location_writer
 from scripts.diary_generator import generate_diary_result
 from scripts.daily_job import _build_diary_hash_payload, _build_input_hash
-from scripts.ai_models import model_for
 
 
 def main():
@@ -58,7 +57,7 @@ def main():
             raise RuntimeError('repair_advice_requires_individual_evidence_review')
         advice = f'{advice_day}への助言：気分や睡眠の記録が不足しているため、体調やリスクは判定できません。'
         generation = {'diary': {'status': result.status, 'method': result.method, 'fallback_used': result.fallback_used,
-            'rejection_reasons': result.rejection_reasons, 'model': result.model, 'consistency_model': model_for('consistency'),
+            'rejection_reasons': result.rejection_reasons, 'model': result.model,
             'target_date': target, 'input_hash': input_hash, 'prompt_version': result.prompt_version},
             'advice': {'status': 'insufficient_data', 'method': 'deterministic', 'fallback_used': False,
             'target_date': advice_day, 'model': None, 'prompt_version': 'repair-evidence-v1', 'rejection_reasons': ['missing_mood_and_sleep']}}
