@@ -35,7 +35,7 @@ from scripts.mail_dedupe import (
     sha256_hex,
     snapshot_json,
 )
-from scripts.diary_generator import generate_diary_result
+from scripts.diary_generator import build_diary_supplemental_records, generate_diary_result
 from scripts.generation_state import (
     assert_generation_readback,
     merge_generation_metadata as _generation_metadata,
@@ -1973,6 +1973,9 @@ def _generate_and_save_diary(
 
     diary_result = generate_diary_result(diary_input_fields, summary.target_date)
     generated_diary = diary_result.text
+    supplemental_records = build_diary_supplemental_records(
+        diary_input_fields, summary.target_date, summary.diary_evidence_json,
+    )
     logging.info(
         "phase_c_diary_generated target_date(JST)=%s run_id=%s generated_properties=%s chars=%s",
         summary.target_date,
@@ -1985,6 +1988,7 @@ def _generate_and_save_diary(
             "diary_input_hash": current_input_hash,
             "diary_generated_at": _utc_timestamp(),
             "diary_evidence_json": json.dumps({**diary_result.evidence, "source_page_id": summary.page_id,
+                                               "supplemental_records": supplemental_records,
                                                "text_hash": hashlib.sha256(generated_diary.strip().encode()).hexdigest(),
                                                "input_hash": current_input_hash}, ensure_ascii=False, separators=(",", ":")),
             "generation_metadata": _generation_metadata(summary, "diary", {

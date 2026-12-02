@@ -3892,6 +3892,16 @@ function applyStudyUpdateProperties(
   }
 }
 
+const DIARY_SUPPLEMENTAL_RECORDS_PROPERTY = "日記の補足記録";
+
+function renderDiarySupplementalRecords(records: unknown): string {
+  if (!records || typeof records !== "object" || Array.isArray(records)) return "";
+  return Object.entries(records)
+    .filter(([label, value]) => label.trim() && typeof value === "string" && value.trim())
+    .map(([label, value]) => `${label}\n${value}`)
+    .join("\n\n");
+}
+
 async function handleDailyLogGenerateDiary(
   request: Request,
   env: Env,
@@ -4052,13 +4062,18 @@ async function handleDailyLogGenerateDiary(
       if (!hasPropertyType(dailyLogProperties, propertyName, "rich_text")) {
         return jsonResponse({ error: "generation_evidence_schema_unavailable", property: propertyName, updated: false }, 409);
       }
+      let value: Record<string, unknown>;
       try {
-        const value = JSON.parse(payload[inputKey]);
+        value = JSON.parse(payload[inputKey]);
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("expected object");
       } catch {
         return jsonResponse({ error: "generation_evidence_invalid_json", property: propertyName, updated: false }, 422);
       }
       updateProperties[propertyName] = createRichTextProperty(payload[inputKey]);
+      if (inputKey === "diary_evidence_json" && hasPropertyType(dailyLogProperties, DIARY_SUPPLEMENTAL_RECORDS_PROPERTY, "rich_text")) {
+        const records = renderDiarySupplementalRecords(value.supplemental_records);
+        if (records) updateProperties[DIARY_SUPPLEMENTAL_RECORDS_PROPERTY] = createRichTextProperty(records);
+      }
     }
   }
   const weatherSummaryPropertyName = getWeatherSummaryPropertyName(env);

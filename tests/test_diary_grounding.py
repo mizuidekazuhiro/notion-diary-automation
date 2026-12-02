@@ -5,6 +5,30 @@ import pytest
 from scripts import diary_generator as diary
 
 
+def test_supplement_keeps_notion_details_outside_the_model_input():
+    fields = {"Activity Summary": "元の活動要約", "Location summary": "元の位置要約",
+              "Location Stays": '[{}]', "Workout Exercises": "元の種目記録"}
+    assert "Activity Summary" not in diary.diary_sources(fields)
+    assert "Location summary" not in diary.diary_sources(fields)
+    assert diary.build_diary_supplemental_records(fields, "2026-12-01") == {
+        "活動要約（既存）": "元の活動要約", "位置要約（既存）": "元の位置要約", "運動の種目": "元の種目記録",
+    }
+
+
+def test_supplement_keeps_same_day_records_when_a_source_is_unavailable():
+    previous = json.dumps({"target_date": "2026-12-01", "supplemental_records": {
+        "音声メモ": "前回の音声メモ", "学習時間": "30分", "活動要約（既存）": "前回の活動要約",
+    }})
+    fields = {"Activity Summary": "更新した活動要約", "Study Minutes": "0",
+              "Data Status": '{"study":{"status":"query_failed"}}'}
+    assert diary.build_diary_supplemental_records(fields, "2026-12-01", previous) == {
+        "音声メモ": "前回の音声メモ", "学習時間": "30分", "活動要約（既存）": "更新した活動要約",
+    }
+    assert diary.build_diary_supplemental_records(fields, "2026-12-02", previous) == {
+        "活動要約（既存）": "更新した活動要約",
+    }
+
+
 def test_prompt_has_one_copy_and_study_workout_with_provenance():
     fields = {"Notes": "固有の本人メモ", "Study Minutes": "31.7", "Workout Duration Min": "42"}
     system, user = diary._build_prompts(fields, "2026-11-06")

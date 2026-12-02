@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { __test__ } from "./index";
+import worker, { __test__ } from "./index";
 
 const {
   buildHealthIngestQueryBody,
@@ -216,5 +216,43 @@ const {
   assert.equal(out.removedEmptyMealPhotos, false);
   assert.deepEqual(out.sanitizedProperties, source);
 })();
+
+const originalFetch = globalThis.fetch;
+try {
+  for (const available of [true, false]) {
+    const databaseId = `diary-records-${available}`;
+    const previous = { "活動要約（既存）": "元の活動要約", "運動の種目": "元の種目記録" };
+    const evidence = JSON.stringify({ supplemental_records: previous });
+    const patches: Record<string, any>[] = [];
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/query")) return Response.json({ results: [{ id: "diary-page", properties: {} }] });
+      if (String(url).endsWith(`/databases/${databaseId}`)) {
+        const properties: Record<string, unknown> = { "Diary Evidence JSON": { type: "rich_text" } };
+        if (available) properties["日記の補足記録"] = { type: "rich_text" };
+        return Response.json({ properties });
+      }
+      assert.ok(String(url).endsWith("/pages/diary-page"));
+      assert.equal(init?.method, "PATCH");
+      patches.push(JSON.parse(String(init?.body)).properties);
+      return Response.json({ id: "diary-page" });
+    };
+    const response = await worker.fetch(new Request("https://worker.test/execute/api/daily_log/generate_diary", {
+      method: "POST",
+      headers: { authorization: "Bearer worker", "Content-Type": "application/json" },
+      body: JSON.stringify({ target_date: "2000-01-01", diary: "本文", diary_evidence_json: evidence }),
+    }), { WORKERS_BEARER_TOKEN: "worker", NOTION_TOKEN: "notion", DAILY_LOG_DB_ID: databaseId } as any);
+    assert.equal(response.status, 200);
+    assert.equal(patches.length, 1);
+    assert.equal(patches[0].Diary.rich_text[0].text.content, "本文");
+    assert.equal(patches[0]["Diary Evidence JSON"].rich_text[0].text.content, evidence);
+    if (available) {
+      assert.equal(patches[0]["日記の補足記録"].rich_text[0].text.content, "活動要約（既存）\n元の活動要約\n\n運動の種目\n元の種目記録");
+    } else {
+      assert.equal("日記の補足記録" in patches[0], false);
+    }
+  }
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 console.log("index.daily_log_upsert.test.ts: ok");
