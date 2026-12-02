@@ -78,6 +78,44 @@ def diary_sources(input_fields: Mapping[str, str]) -> dict[str, dict[str, str]]:
     return sources
 
 
+_SUPPLEMENTAL_FIELDS = (
+    ("Notes", "本人メモ", ""),
+    ("Voice Diary Notes", "音声メモ", ""),
+    ("Activity Summary", "活動要約（既存）", ""),
+    ("Done Tasks", "完了に変更したタスク", ""),
+    ("Drop Tasks", "取りやめたタスク", ""),
+    ("Location summary", "位置要約（既存）", ""),
+    ("Meal summary", "食事要約（既存）", ""),
+    ("Study Minutes", "学習時間", "分"),
+    ("Study Sessions", "学習セッション", "回"),
+    ("Workout Duration Min", "運動時間", "分"),
+    ("Workout Exercises", "運動の種目", ""),
+    ("Workout Summary", "運動要約（既存）", ""),
+    ("Sleep Duration Text", "睡眠時間", ""),
+    ("Expenses", "支出の記録（抜粋）", ""),
+)
+
+
+def build_diary_supplemental_records(
+    input_fields: Mapping[str, str], target_date: str, saved_evidence: str | None = None,
+) -> dict[str, str]:
+    try:
+        evidence = json.loads(saved_evidence or "{}")
+        previous = evidence.get("supplemental_records") if evidence.get("target_date") == target_date else None
+    except (ValueError, TypeError, AttributeError):
+        previous = None
+    previous = previous if isinstance(previous, dict) else {}
+
+    records = {}
+    for field, label, unit in _SUPPLEMENTAL_FIELDS:
+        value = (input_fields.get(field) or "").strip()
+        if value and not unavailable_metric(field, input_fields):
+            records[label] = f"{value}{unit}"
+        elif isinstance(prior := previous.get(label), str) and prior.strip():
+            records[label] = prior
+    return records
+
+
 def _build_prompts(input_fields: Mapping[str, str], target_date: str) -> tuple[str, str]:
     return SYSTEM_PROMPT, json.dumps({"target_date": target_date, "sources": diary_sources(input_fields)}, ensure_ascii=False)
 
