@@ -73,6 +73,7 @@ import {
 import { TITLE_PROPERTIES } from "./config/title_properties";
 import { dispatchRoute } from "./http/router";
 import { buildDuplicateMergePatch, chooseCanonicalDailyLogPage, extractDailyLogDateFromTitle, isPageMatchedByDateOrTitle } from "./domain/daily_log_resolver";
+import type { NotionPage } from "./domain/daily_log_resolver";
 import { ROUTES } from "./http/routes";
 import { handleStudyEntry } from "./application/study_entry";
 import {
@@ -4742,17 +4743,33 @@ function isOptionalLocationSummaryValidationError(error: unknown): boolean {
 }
 
 
-async function queryDailyLogCandidatesForDate(env: Env, targetDate: string): Promise<any[]> {
-  const [byDate, byTargetDate, byTitle] = await Promise.all([
-    queryDatabaseAll(env, env.DAILY_LOG_DB_ID, { property: "Date", date: { equals: targetDate } }),
-    queryDatabaseAll(env, env.DAILY_LOG_DB_ID, { property: "Target Date", date: { equals: targetDate } }),
-    queryDatabaseAll(env, env.DAILY_LOG_DB_ID, { property: TITLE_PROPERTIES.dailyLog, title: { contains: targetDate } }),
-  ]);
-  const byId = new Map<string, any>();
-  for (const page of [...byDate, ...byTargetDate, ...byTitle] as any[]) {
-    if (isPageMatchedByDateOrTitle(page as any, targetDate)) byId.set(page.id, page);
+async function queryDailyLogCandidatesForDate(env: Env, targetDate: string): Promise<NotionPage[]> {
+  const pages = await queryDatabaseAll(env, env.DAILY_LOG_DB_ID, {
+    or: [
+      { property: "Date", date: { equals: targetDate } },
+      { property: "Target Date", date: { equals: targetDate } },
+      { property: TITLE_PROPERTIES.dailyLog, title: { contains: targetDate } },
+    ],
+  });
+  const byId = new Map<string, NotionPage>();
+  for (const page of pages as NotionPage[]) {
+    if (isPageMatchedByDateOrTitle(page, targetDate)) byId.set(page.id, page);
   }
-  return Array.from(byId.values());
+
+  // Keep date matches ahead of title-only matches when choosing between tied pages or merging their fields.
+  const byDate = [];
+  const byTargetDate = [];
+  const byTitle = [];
+  for (const page of byId.values()) {
+    if (getDateStartFromProperty(page.properties?.Date).slice(0, 10) === targetDate) {
+      byDate.push(page);
+    } else if (getDateStartFromProperty(page.properties?.["Target Date"]).slice(0, 10) === targetDate) {
+      byTargetDate.push(page);
+    } else {
+      byTitle.push(page);
+    }
+  }
+  return [...byDate, ...byTargetDate, ...byTitle];
 }
 
 async function resolveDailyLogPageForDate(env: Env, targetDate: string): Promise<{ canonicalPage: any | null; duplicatePages: any[]; mergedFields: string[]; mergeCompleted: boolean; duplicateFieldsPresent: Record<string, boolean> }> {

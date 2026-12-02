@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { __test__ } from "./index";
+import worker, { __test__ } from "./index";
+import { TITLE_PROPERTIES } from "./config/title_properties";
 
 const {
   resolveLocationSummaryFields,
@@ -63,5 +64,91 @@ const {
   assert.deepEqual(getFileUrlsFromProperty(undefined), []);
   assert.deepEqual(normalizeFilesFromProperty({ files: [] } as any), []);
 })();
+
+const targetDate = "2000-01-01";
+const title = (plain_text: string) => ({ title: [{ plain_text }] });
+const date = { date: { start: targetDate } };
+const richText = (plain_text: string) => ({ rich_text: [{ plain_text }] });
+const lookupCases = [
+  { id: "title-match", properties: { [TITLE_PROPERTIES.dailyLog]: title(`Daily Log｜${targetDate}`) } },
+  { id: "target-date-match", properties: { "Target Date": date } },
+  { id: "date-match", properties: { Date: date } },
+  { id: "title-false-positive", properties: { [TITLE_PROPERTIES.dailyLog]: title(`Other note ${targetDate}`), Date: { date: { start: "2000-01-02" } } } },
+];
+const lookupFilter = {
+  or: [
+    { property: "Date", date: { equals: targetDate } },
+    { property: "Target Date", date: { equals: targetDate } },
+    { property: TITLE_PROPERTIES.dailyLog, title: { contains: targetDate } },
+  ],
+};
+const env = { WORKERS_BEARER_TOKEN: "worker", NOTION_TOKEN: "notion", DAILY_LOG_DB_ID: "read-contract" } as any;
+const schema = Object.fromEntries(__test__.buildDailyLogProperties(env).map(({ name, type }) => [name, { type }]));
+const readDailyLog = () => worker.fetch(
+  new Request(`https://worker.test/api/daily_log?date=${targetDate}`, { headers: { authorization: "Bearer worker" } }),
+  env,
+);
+
+const originalFetch = globalThis.fetch;
+try {
+  for (const page of lookupCases) {
+    const requests: unknown[] = [];
+    globalThis.fetch = async (url, init) => {
+      if (String(url).endsWith("/databases/read-contract")) return Response.json({ properties: schema });
+      assert.ok(String(url).endsWith("/databases/read-contract/query"));
+      assert.equal(init?.method, "POST");
+      requests.push(JSON.parse(String(init?.body)));
+      return Response.json({ results: [page], has_more: false });
+    };
+    const response = await readDailyLog();
+    assert.equal(response.status, 200);
+    const result = await response.json() as any;
+    if (page.id === "title-false-positive") {
+      assert.equal(result.found, false);
+    } else {
+      assert.equal(result.page_id, page.id);
+    }
+    assert.equal(requests.length, 1, "one Notion query for a single result page");
+    assert.deepEqual(requests[0], { page_size: 100, filter: lookupFilter });
+  }
+
+  const [titleMatch, targetDateMatch, dateMatch] = lookupCases;
+  const queries: unknown[] = [];
+  const duplicate = { ...titleMatch, properties: { ...titleMatch.properties, Notes: richText("title-only note") } };
+  const targetDuplicate = { ...targetDateMatch, properties: { ...targetDateMatch.properties, Notes: richText("saved note") } };
+  const canonical = { ...dateMatch, properties: { ...dateMatch.properties, Diary: richText("saved diary") } };
+  const merged = { ...canonical, properties: { ...canonical.properties, Notes: targetDuplicate.properties.Notes } };
+  let mergedProperties: unknown;
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/databases/read-contract")) return Response.json({ properties: schema });
+    if (String(url).endsWith("/query")) {
+      const body = JSON.parse(String(init?.body));
+      queries.push(body);
+      return body.start_cursor
+        ? Response.json({ results: [targetDuplicate, canonical, duplicate], has_more: false })
+        : Response.json({ results: [duplicate], has_more: true, next_cursor: "second-page" });
+    }
+    assert.ok(String(url).endsWith("/pages/date-match"));
+    if (init?.method === "PATCH") {
+      assert.equal(mergedProperties, undefined);
+      mergedProperties = JSON.parse(String(init.body)).properties;
+    } else {
+      assert.deepEqual(mergedProperties, { Notes: richText("saved note") });
+    }
+    return Response.json(merged);
+  };
+  const response = await readDailyLog();
+  assert.equal(response.status, 200);
+  const result = await response.json() as any;
+  assert.equal(result.page_id, canonical.id);
+  assert.equal(result.notes, "saved note");
+  assert.deepEqual(mergedProperties, { Notes: richText("saved note") });
+  assert.deepEqual(queries, [
+    { page_size: 100, filter: lookupFilter },
+    { page_size: 100, filter: lookupFilter, start_cursor: "second-page" },
+  ]);
+} finally {
+  globalThis.fetch = originalFetch;
+}
 
 console.log("index.daily_log_read.test.ts: ok");
