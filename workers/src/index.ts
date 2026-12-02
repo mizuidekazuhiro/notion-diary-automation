@@ -4197,6 +4197,15 @@ async function handleDailyLogGenerateDiary(
   if (mailVersion !== null && hasPropertyType(dailyLogProperties, MAIL_VERSION_PROPERTY_NAME, "number")) {
     updateProperties[MAIL_VERSION_PROPERTY_NAME] = createNumberProperty(mailVersion);
   }
+  const notificationSentPropertyName = getDiaryNotificationSentPropertyName(env);
+  if (
+    payload.diary_notification_sent === true &&
+    updateProperties[MAIL_INPUT_HASH_PROPERTY_NAME] &&
+    updateProperties[MAIL_SENT_AT_PROPERTY_NAME] &&
+    hasPropertyType(dailyLogProperties, notificationSentPropertyName, "checkbox")
+  ) {
+    updateProperties[notificationSentPropertyName] = createCheckboxProperty(true);
+  }
   applyStudyUpdateProperties(updateProperties, dailyLogProperties, studyPayload);
   const diaryInputHashPropertyName = getDiaryInputHashPropertyName(env);
   if (diaryInputHash && hasPropertyType(dailyLogProperties, diaryInputHashPropertyName, "rich_text")) {
