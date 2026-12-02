@@ -5,11 +5,12 @@ import pytest
 from scripts import diary_generator as diary
 
 
-def test_supplement_keeps_notion_details_outside_the_model_input():
+def test_daily_review_preserves_notion_details_and_preferred_timeline():
     fields = {"Activity Summary": "元の活動要約", "Location summary": "元の位置要約",
               "Location Stays": '[{}]', "Workout Exercises": "元の種目記録"}
-    assert "Activity Summary" not in diary.diary_sources(fields)
-    assert "Location summary" not in diary.diary_sources(fields)
+    sources = diary.diary_sources(fields)
+    assert sources["Activity Summary"] == {"value": "元の活動要約", "certainty": "inferred"}
+    assert "Location summary" not in sources
     assert diary.build_diary_supplemental_records(fields, "2026-12-01") == {
         "活動要約（既存）": "元の活動要約", "位置要約（既存）": "元の位置要約", "運動の種目": "元の種目記録",
     }

@@ -1,4 +1,5 @@
 from dataclasses import replace
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from scripts import daily_job
+from scripts.mail_dedupe import build_mail_input_snapshot
 from scripts.mail_preflight import preflight_report, rendered_hash
 from publish.render_mail import render_mail
 from tests.test_today_advice_30d_pipeline import _summary
@@ -87,3 +89,41 @@ def test_diary_fallback_remains_deliverable_with_quality_warning(monkeypatch):
     report=preflight_report(row,mail,expense_f=expense,f_risk=risk,run_id='test')
     assert report['error_count']==0
     assert any(issue['code']=='diary_fallback_used' and issue['severity']=='warning' for issue in report['issues'])
+
+
+def test_mail_diary_includes_same_day_records_and_uses_them_for_resend_dedupe(monkeypatch):
+    row, _, expense, risk = setup_publish(monkeypatch)
+    diary = f"{row.target_date}\n午前中に学習を進めた。朝に時間を取れたことで、午後に余裕ができたのかもしれない。"
+    evidence = {
+        "version": "reflective-sentences-v4",
+        "target_date": row.target_date,
+        "input_hash": "diary-input",
+        "text_hash": hashlib.sha256(diary.encode()).hexdigest(),
+        "supplemental_records": {
+            "完了に変更したタスク": "週次の資料<案>を提出",
+            "学習時間": "30分",
+            "音声メモ": "元の音声全文",
+        },
+    }
+    row = replace(row, diary=diary, diary_input_hash="diary-input", diary_evidence_json=json.dumps(evidence))
+    mail = render_mail(row, expense_f_alert=expense, f_risk_alert=risk)
+    for body in (mail.plain_text, mail.html_body):
+        assert "午後に余裕ができたのかもしれない" in body
+        assert "この日の主な記録" in body
+        assert "30分" in body
+        assert "元の音声全文" not in body
+    assert "週次の資料<案>を提出" in mail.plain_text
+    assert "週次の資料&lt;案&gt;を提出" in mail.html_body
+    assert preflight_report(row, mail, expense_f=expense, f_risk=risk, run_id="test")["error_count"] == 0
+
+    baseline = build_mail_input_snapshot(row, expense_f_alert=expense, f_risk_alert=risk)
+    assert "diary_review_hash" in baseline
+    evidence["supplemental_records"]["学習時間"] = "35分"
+    changed = replace(row, diary_evidence_json=json.dumps(evidence))
+    assert build_mail_input_snapshot(changed, expense_f_alert=expense, f_risk_alert=risk)["diary_review_hash"] != baseline["diary_review_hash"]
+
+    evidence["target_date"] = "2026-03-19"
+    unrelated = replace(row, diary_evidence_json=json.dumps(evidence))
+    unrelated_mail = render_mail(unrelated, expense_f_alert=expense, f_risk_alert=risk)
+    assert "この日の主な記録" not in unrelated_mail.plain_text
+    assert "diary_review_hash" not in build_mail_input_snapshot(unrelated, expense_f_alert=expense, f_risk_alert=risk)
