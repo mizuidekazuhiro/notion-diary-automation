@@ -15,42 +15,47 @@ def test_prompt_has_one_copy_and_study_workout_with_provenance():
     assert payload["sources"]["Notes"]["certainty"] == "reported"
 
 
-def test_status_change_cannot_become_meeting_and_payment_cannot_become_emotion(monkeypatch):
+def test_legacy_diary_rejects_state_change_as_event_and_payment_as_emotion():
     fields = {"Done Count": "1", "Done Tasks Detail": "協議する | done_date=2026-11-06 | event_date=null",
               "Expenses": "カフェ (500)", "Expenses Total": "500"}
     answer = {"sentences": [{"text": "取引先と協議し、カフェで一息ついた。", "sources": ["Done Tasks Detail", "Expenses"], "certainty": "recorded"}]}
-    monkeypatch.setattr(diary, "chat_completion", lambda **kw: json.dumps(answer, ensure_ascii=False))
-    result = diary.generate_diary_result(fields, "2026-11-06")
-    assert result.fallback_used
-    assert result.status == "degraded"
-    assert "一息" not in result.text and "協議し" not in result.text
-    assert "1件" in result.text and "500円" in result.text
+    reasons = diary.validate_sentences(answer["sentences"], diary.diary_sources(fields))
+    assert "certainty_promoted" in reasons
+    assert "unsupported_interpretation" in reasons
 
 
-def test_inference_cannot_be_promoted_and_unknown_sources_rejected(monkeypatch):
+def test_legacy_diary_rejects_inference_labeled_as_fact():
     fields = {"Location summary": "カフェにいた可能性がある"}
     answer = {"sentences": [{"text": "カフェで過ごした。", "sources": ["Location summary"], "certainty": "recorded"}]}
-    monkeypatch.setattr(diary, "chat_completion", lambda **kw: json.dumps(answer, ensure_ascii=False))
-    result = diary.generate_diary_result(fields, "2026-11-06")
-    assert result.fallback_used
-    assert "certainty_promoted" in result.rejection_reasons
+    assert "certainty_promoted" in diary.validate_sentences(answer["sentences"], diary.diary_sources(fields))
 
 
-def test_missing_important_study_is_rejected_even_if_pleasant_japanese(monkeypatch):
-    answer = {"sentences": [{"text": "コーヒーを飲んだ。", "sources": ["Notes"], "certainty": "reported"}]}
-    monkeypatch.setattr(diary, "chat_completion", lambda **kw: json.dumps(answer, ensure_ascii=False))
-    result = diary.generate_diary_result({"Notes": "コーヒーを飲んだ", "Study Minutes": "31.7"}, "2026-11-06")
-    assert result.fallback_used
-    assert "missing_important_source" in result.rejection_reasons
-    assert "31.7分" in result.text
+def test_diary_keeps_interpretation_with_one_model_call_even_when_records_are_omitted(monkeypatch):
+    sentences = [
+        {"text": "朝に31.7分学習した。", "sources": ["Study Minutes"], "certainty": "recorded"},
+        {"text": "午前中に学習の時間を取るのが、自分のペースを着実につくる助けになるかもしれない。",
+         "sources": ["Study Minutes", "Notes"], "certainty": "inferred"},
+    ]
+    calls = []
+    def respond(**kwargs):
+        calls.append(kwargs)
+        return json.dumps({"sentences": sentences}, ensure_ascii=False)
+
+    monkeypatch.setattr(diary, "chat_completion", respond)
+    result = diary.generate_diary_result({"Notes": "午前中に勉強した", "Study Minutes": "31.7", "Expenses Total": "500"}, "2026-11-06")
+    assert result.status == "success" and not result.fallback_used
+    assert result.method == "ai_reflection"
+    assert result.evidence["claims"] == sentences
+    assert "2026-11-06\n" + "\n".join(item["text"] for item in sentences) == result.text
+    assert len(calls) == 1
+    assert "推論" in calls[0]["system_prompt"]
 
 
 def test_grounded_output_keeps_claim_sources_and_program_totals(monkeypatch):
-    answers = iter([json.dumps({"sentences": [
+    answer = json.dumps({"sentences": [
         {"text": "コーヒーを飲んだ。", "sources": ["Notes"], "certainty": "reported"},
-        {"text": "学習の記録は31.7分だった。", "sources": ["Study Minutes"], "certainty": "recorded"}]}),
-        json.dumps({"grounded": True, "violations": []})])
-    monkeypatch.setattr(diary, "chat_completion", lambda **kw: next(answers))
+        {"text": "学習の記録は31.7分だった。", "sources": ["Study Minutes"], "certainty": "recorded"}]})
+    monkeypatch.setattr(diary, "chat_completion", lambda **kw: answer)
     result = diary.generate_diary_result({"Notes": "コーヒーを飲んだ", "Study Minutes": "31.7"}, "2026-11-06")
     assert result.status == "success" and not result.fallback_used
     assert result.evidence["claims"][1]["sources"] == ["Study Minutes"]
@@ -108,22 +113,13 @@ def test_location_stay_and_personally_reported_work_remain_supported():
     ], sources) == []
 
 
-def test_unsupported_polite_work_claim_is_rejected_before_consistency_api(monkeypatch):
-    import json
-    from scripts import diary_generator
-
-    calls = []
-    def respond(**kwargs):
-        calls.append(kwargs["model"])
-        if len(calls) == 1:
-            return json.dumps({"sentences": [{"text": "滞在先で働きました。", "sources": ["Location Stays"], "certainty": "recorded"}]})
-        return json.dumps({"grounded": True, "violations": []})
-    monkeypatch.setattr(diary_generator, "chat_completion", respond)
-    result = diary_generator.generate_diary_result({"Location Stays": "職場として記録された場所に滞在"}, "2026-11-06")
+@pytest.mark.parametrize("answer,reason", [('{"sentences": []}', "empty_generation"), ('{"sentences": [{"text": " "}]}', "invalid_sentence")])
+def test_unusable_response_falls_back_to_saved_records(monkeypatch, answer, reason):
+    monkeypatch.setattr(diary, "chat_completion", lambda **kw: answer)
+    result = diary.generate_diary_result({"Notes": "記録済みのメモ"}, "2026-11-06")
     assert result.status == "degraded"
-    assert result.fallback_used is True
-    assert "unsupported_activity_from_location" in result.rejection_reasons
-    assert len(calls) == 1
+    assert result.fallback_used and reason in result.rejection_reasons
+    assert "記録済みのメモ" in result.text
 
 
 @pytest.mark.parametrize("extra,value", [
@@ -164,17 +160,3 @@ def test_location_name_does_not_hide_a_separate_work_assertion():
     assert "unsupported_activity_from_location" in diary.validate_sentences([
         {"text": "「働くカフェ」で働きました。", "sources": ["Location Stays"], "certainty": "recorded"},
     ], diary.diary_sources(fields))
-
-
-def test_work_related_personal_record_still_requires_semantic_consistency(monkeypatch):
-    calls = []
-    def respond(**kwargs):
-        calls.append(kwargs["model"])
-        if len(calls) == 1:
-            return json.dumps({"sentences": [{"text": "働きました。", "sources": ["Location Stays", "Notes"], "certainty": "reported"}]})
-        return json.dumps({"grounded": False, "violations": ["予定から実施を断定している"]})
-    monkeypatch.setattr(diary, "chat_completion", respond)
-    result = diary.generate_diary_result({"Location Stays": "職場に滞在", "Notes": "明日は働く予定。"}, "2026-11-06")
-    assert result.status == "degraded"
-    assert result.rejection_reasons == ["consistency_rejected"]
-    assert len(calls) == 2

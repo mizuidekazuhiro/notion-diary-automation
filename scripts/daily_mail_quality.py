@@ -146,12 +146,13 @@ def build_quality_report(
             if (evidence.get("target_date") != target_date
                     or evidence.get("input_hash") != _get(summary, "diary_input_hash")
                     or evidence.get("text_hash") != hashlib.sha256(actual_diary.strip().encode()).hexdigest()):
-                _add_issue(issues, "diary_evidence_mismatch", "error", "送信する日記と検証した本文・対象日・入力版が一致しません。")
+                _add_issue(issues, "diary_evidence_mismatch", "error", "送信する日記と保存した本文・対象日・入力版が一致しません。")
             if evidence.get("claims"):
                 expected_text = target_date + "\n" + "\n".join(item.get("text", "") for item in evidence["claims"])
                 if actual_diary.strip() != expected_text.strip():
-                    _add_issue(issues, "diary_claim_text_mismatch", "error", "検証した各文と送信する日記が一致しません。")
-            if evidence.get("claims") and validate_sentences(evidence["claims"], evidence.get("inputs", {})):
+                    _add_issue(issues, "diary_claim_text_mismatch", "error", "保存した各文と送信する日記が一致しません。")
+            if (evidence.get("version") in (None, "sourced-sentences-v1", "sourced-sentences-v2")
+                    and evidence.get("claims") and validate_sentences(evidence["claims"], evidence.get("inputs", {}))):
                 _add_issue(issues, "diary_claims_not_grounded", "error", "日記の文と情報源・確度・計算済み数値の照合に失敗しました。")
         except (ValueError, TypeError, AttributeError):
             _add_issue(issues, "diary_evidence_invalid", "error", "日記の検証情報を読み取れません。")
@@ -163,7 +164,7 @@ def build_quality_report(
     if generation.get("sleep", {}).get("status") == "failed":
         _add_issue(issues, "sleep_generation_failed", "warning", "睡眠の解説を生成できていません。保存された数値記録とは分けて確認してください。")
     if diary_generation.get("fallback_used") or diary_generation.get("status") in {"failed", "degraded"}:
-        _add_issue(issues, "diary_fallback_used", "warning", "日記は検証で棄却されたため、確認できる記録だけの短い代替文を使っています。")
+        _add_issue(issues, "diary_fallback_used", "warning", "日記の生成方式と代替文を使った理由を確認してください。")
     if advice_generation.get("target_date"):
         expected_advice_date = (date.fromisoformat(target_date) + timedelta(days=1)).isoformat()
         if advice_generation["target_date"] != expected_advice_date:

@@ -632,10 +632,7 @@ def _build_diary_hash_payload(
 ) -> tuple[dict[str, object], dict[str, object]]:
     return build_diary_hash_payload(
         summary, diary_input_fields,
-        generation_policy={
-            **generation_signature("diary", ("scripts/diary_generator.py", "scripts/ai_models.py")),
-            "consistency_model": model_for("consistency"),
-        },
+        generation_policy=generation_signature("diary", ("scripts/diary_generator.py", "scripts/ai_models.py")),
     )
 
 
@@ -1993,7 +1990,7 @@ def _generate_and_save_diary(
             "generation_metadata": _generation_metadata(summary, "diary", {
                 "status": diary_result.status, "method": diary_result.method, "fallback_used": diary_result.fallback_used,
                 "rejection_reasons": diary_result.rejection_reasons, "model": diary_result.model,
-                "consistency_model": model_for("consistency"), "prompt_version": diary_result.prompt_version,
+                "prompt_version": diary_result.prompt_version,
                 "input_hash": current_input_hash, "target_date": summary.target_date,
             }),
     }
