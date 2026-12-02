@@ -5,6 +5,8 @@ import json
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from publish.diary_review import diary_review_details
+
 UPDATE_SUBJECT_PREFIX = "【更新版】"
 
 
@@ -30,6 +32,7 @@ MAIL_INPUT_HASH_FIELDS = (
     "target_date",
     "source_status",
     "diary_input_hash",
+    "diary_review_hash",
     "today_advice_input_hash",
     "weather_input_hash",
     "weather_summary",
@@ -128,6 +131,7 @@ def _normalize_value(value: Any) -> Any:
 
 def build_mail_input_snapshot(summary: Any, *, expense_f_alert: dict[str, Any], f_risk_alert: dict[str, Any]) -> dict[str, Any]:
     from scripts.data_status import source_states
+    review_details = diary_review_details(summary)
     source_status = {key: {name: state[name] for name in ("status", "reason", "source") if name in state}
                      for key, state in source_states(summary).items() if isinstance(state, dict)}
     expense_top: list[dict[str, Any]] = []
@@ -155,6 +159,7 @@ def build_mail_input_snapshot(summary: Any, *, expense_f_alert: dict[str, Any], 
         "source_status": source_status,
         "target_date": getattr(summary, "target_date", None),
         "diary_input_hash": getattr(summary, "diary_input_hash", None),
+        "diary_review_hash": sha256_hex(review_details) if review_details else None,
         "today_advice_input_hash": getattr(summary, "today_advice_input_hash", None),
         "weather_input_hash": getattr(summary, "weather_input_hash", None),
         "weather_summary": getattr(summary, "weather_summary", None),

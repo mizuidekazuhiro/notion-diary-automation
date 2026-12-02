@@ -10,6 +10,7 @@ import html
 import json
 from typing import Any, Optional
 
+from publish.diary_review import diary_review_details
 from publish.email_templates import render_daily_log_html, render_daily_log_text
 from publish.read_daily_log import DailyLogSummary
 from scripts.weather_client import build_weather_summary
@@ -72,13 +73,16 @@ def render_mail(
         f"[render_mail] weather_summary_source={weather_summary_source} "
         f"weather_label={(summary.weather_label or '').strip() or '-'}"
     )
+    diary = summary.diary
+    if review_details := diary_review_details(summary):
+        diary = "\n\n".join(part for part in ((diary or "").strip(), f"この日の主な記録\n{review_details}") if part)
     payload = {
         "target_date": summary.target_date,
         "run_id": summary.mail_id,
         "summary_text": summary.summary_text,
         "done_count": summary.done_count,
         "drop_count": summary.drop_count,
-        "diary": summary.diary,
+        "diary": diary,
         "meal_summary": summary.meal_summary,
         "meal_photos": summary.meal_photos,
         "expenses_total": summary.expenses_total,
