@@ -227,7 +227,12 @@ try {
     globalThis.fetch = async (url, init) => {
       if (String(url).endsWith("/query")) return Response.json({ results: [{ id: "diary-page", properties: {} }] });
       if (String(url).endsWith(`/databases/${databaseId}`)) {
-        const properties: Record<string, unknown> = { "Diary Evidence JSON": { type: "rich_text" } };
+        const properties: Record<string, unknown> = {
+          "Diary Evidence JSON": { type: "rich_text" },
+          "Diary Notification Sent": { type: "checkbox" },
+          "Mail Input Hash": { type: "rich_text" },
+          "Mail Sent At": { type: "date" },
+        };
         if (available) properties["日記の補足記録"] = { type: "rich_text" };
         return Response.json({ properties });
       }
@@ -236,20 +241,32 @@ try {
       patches.push(JSON.parse(String(init?.body)).properties);
       return Response.json({ id: "diary-page" });
     };
-    const response = await worker.fetch(new Request("https://worker.test/execute/api/daily_log/generate_diary", {
+    const save = (fields: Record<string, unknown>) => worker.fetch(new Request("https://worker.test/execute/api/daily_log/generate_diary", {
       method: "POST",
       headers: { authorization: "Bearer worker", "Content-Type": "application/json" },
-      body: JSON.stringify({ target_date: "2000-01-01", diary: "本文", diary_evidence_json: evidence }),
+      body: JSON.stringify({ target_date: "2000-01-01", ...fields }),
     }), { WORKERS_BEARER_TOKEN: "worker", NOTION_TOKEN: "notion", DAILY_LOG_DB_ID: databaseId } as any);
+    const response = await save({ diary: "本文", diary_evidence_json: evidence, diary_notification_sent: true });
     assert.equal(response.status, 200);
     assert.equal(patches.length, 1);
     assert.equal(patches[0].Diary.rich_text[0].text.content, "本文");
+    assert.equal("Diary Notification Sent" in patches[0], false);
     assert.equal(patches[0]["Diary Evidence JSON"].rich_text[0].text.content, evidence);
     if (available) {
       assert.equal(patches[0]["日記の補足記録"].rich_text[0].text.content, "活動要約（既存）\n元の活動要約\n\n運動の種目\n元の種目記録");
     } else {
       assert.equal("日記の補足記録" in patches[0], false);
     }
+
+    const mailSaved = await save({
+      mail_input_hash: "sent-message-hash",
+      mail_sent_at: "2000-01-02T12:00:00+09:00",
+      diary_notification_sent: true,
+    });
+    assert.equal(mailSaved.status, 200);
+    assert.equal(patches.length, 2);
+    assert.deepEqual(patches[1]["Diary Notification Sent"], { checkbox: true });
+    assert.equal(patches[1]["Mail Input Hash"].rich_text[0].text.content, "sent-message-hash");
   }
 } finally {
   globalThis.fetch = originalFetch;
