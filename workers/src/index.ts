@@ -124,6 +124,7 @@ interface Env {
   DAILY_LOG_EXPENSES_RELATION_PROPERTY_NAME?: string;
   DAILY_LOG_NOTES_PROPERTY_NAME?: string;
   EXPENSES_DATE_PROPERTY_NAME?: string;
+  EXPENSES_RECEIVED_AT_PROPERTY_NAME?: string;
   EXPENSES_AMOUNT_PROPERTY_NAME?: string;
   EXPENSES_NAME_PROPERTY_NAME?: string;
   EXPENSES_MERCHANT_PROPERTY_NAME?: string;
@@ -1437,6 +1438,7 @@ const SLEEP_PROPERTY_MAPPINGS: Record<string, SleepPropertyMapping> = {
 
 type ExpensesPropertyNames = {
   date: string;
+  receivedAt: string;
   amount: string;
   name: string;
   merchant: string;
@@ -1579,6 +1581,7 @@ function getDailyLogHealthPropertyNames(env: Env): DailyLogHealthPropertyNames {
 function getExpensesPropertyNames(env: Env): ExpensesPropertyNames {
   return {
     date: env.EXPENSES_DATE_PROPERTY_NAME || "Date",
+    receivedAt: env.EXPENSES_RECEIVED_AT_PROPERTY_NAME || "Received At",
     amount: env.EXPENSES_AMOUNT_PROPERTY_NAME || "Amount",
     name: env.EXPENSES_NAME_PROPERTY_NAME || "Name",
     merchant: env.EXPENSES_MERCHANT_PROPERTY_NAME || "Merchant",
@@ -5158,6 +5161,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
           amount,
           url,
           occurred_at: getDateStartFromProperty(expenseProperties[expensesPropertyNames.date]),
+          received_at: getDateStartFromProperty(expenseProperties[expensesPropertyNames.receivedAt]),
           createdTime:
             typeof expensePage.created_time === "string"
               ? expensePage.created_time
@@ -5261,7 +5265,9 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
         count: expensesCount,
         top: expensesTop,
         remaining: expensesRemaining,
-        items: expenseEntries.map(({ title, amount, url, occurred_at }) => ({ title, amount, url, occurred_at })),
+        items: expenseEntries.map(({ title, amount, url, occurred_at, received_at }) => ({
+          title, amount, url, occurred_at, received_at,
+        })),
       },
       "Location summary (GPT)": locationSummaryFields.locationSummaryGpt,
       "Location summary": locationSummaryFields.locationSummaryLegacy,

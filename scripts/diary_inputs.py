@@ -125,9 +125,10 @@ def build_diary_input_fields(summary: "DailyLogSummary", *, voice_diary_notes_te
         for item in expenses:
             title = item.title.strip() or "支払い"
             occurred_at = diary_local_datetime(item.occurred_at)
-            if occurred_at:
-                when = occurred_at.strftime("%H:%M" if occurred_at.date().isoformat() == summary.target_date else "%m/%d %H:%M")
-                title = f"{when} {title}"
+            if timestamp := occurred_at or diary_local_datetime(item.received_at):
+                when = timestamp.strftime("%H:%M" if timestamp.date().isoformat() == summary.target_date else "%m/%d %H:%M")
+                time_source = "" if occurred_at else "（通知）"
+                title = f"{when}{time_source} {title}"
             amount = f"{item.amount:,.2f}".rstrip("0").rstrip(".")
             parts.append(f"{title}（{amount}円）")
         expenses_details = "、".join(parts)

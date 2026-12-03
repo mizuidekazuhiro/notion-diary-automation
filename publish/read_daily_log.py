@@ -244,6 +244,7 @@ class ExpenseItem:
     amount: float
     url: str
     occurred_at: Optional[str] = None
+    received_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -401,6 +402,7 @@ def _parse_expense_items(raw_items: object) -> list[ExpenseItem]:
             amount=float(item.get("amount") or 0),
             url=str(item.get("url") or ""),
             occurred_at=_safe_text(item.get("occurred_at")),
+            received_at=_safe_text(item.get("received_at")),
         )
         for item in raw_items if isinstance(item, dict)
     ]
