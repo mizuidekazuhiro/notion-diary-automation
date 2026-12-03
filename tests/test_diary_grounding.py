@@ -71,9 +71,62 @@ def test_diary_keeps_interpretation_with_one_model_call_even_when_records_are_om
     assert result.status == "success" and not result.fallback_used
     assert result.method == "ai_reflection"
     assert result.evidence["claims"] == sentences
-    assert "2026-11-06\n" + "\n".join(item["text"] for item in sentences) == result.text
+    assert result.text.startswith("2026-11-06\n" + "\n".join(item["text"] for item in sentences))
+    assert "500円" in result.text
     assert len(calls) == 1
     assert "推論" in calls[0]["system_prompt"]
+
+
+def test_diary_uses_available_records_and_finishes_with_ai_advice(monkeypatch):
+    def respond(**kwargs):
+        prompt = json.loads(kwargs["user_prompt"])
+        assert "Weather" in prompt["sources"]
+        assert "Data Status" not in prompt["sources"]
+        assert "Meal summary" not in prompt["sources"]
+        assert prompt["past_comparisons"]["直前7日間"]["学習時間（分）"]["平均"] == 30
+        assert "すべて" in kwargs["system_prompt"]
+        return json.dumps({
+            "sentences": [{"text": "午前中に40分勉強した。", "sources": ["Study Minutes"], "certainty": "recorded"}],
+            "advice": [{"text": "直前7日間の平均は30分でした。次も時間を一枠取ってみてください。",
+                        "sources": ["Study Minutes"], "certainty": "inferred"}],
+        }, ensure_ascii=False)
+
+    monkeypatch.setattr(diary, "chat_completion", respond)
+    fields = {"Study Minutes": "40", "Weather": "曇り", "Meal summary": "",
+              "Workout Duration Min": "0", "Data Status": '{"workout":{"status":"query_failed"}}',
+              "Past Comparisons": '{"直前7日間":{"学習時間（分）":{"平均":30,"記録日数":6}}}'}
+    result = diary.generate_diary_result(fields, "2026-12-02")
+
+    assert result.status == "success"
+    assert "曇り" in result.text
+    assert "食事" not in result.text and "運動時間" not in result.text
+    assert "AIからあなたへ\n直前7日間の平均は30分でした。" in result.text
+    assert result.text.index("曇り") < result.text.index("AIからあなたへ")
+
+
+def test_api_failure_still_includes_available_records_and_omits_empty_day_notice(monkeypatch):
+    def fail(**kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(diary, "chat_completion", fail)
+    fields = {"Notes": "脚が少し重かった", "Expenses": "近所の店（450円）",
+              "Workout Exercises": "レッグプレス", "Location Stays":
+              '[{"location":"ジム","start_iso":"2026-12-02T07:00:00+09:00","end_iso":"2026-12-02T07:45:00+09:00"}]'}
+    result = diary.generate_diary_result(fields, "2026-12-02")
+    for detail in ("脚が少し重かった", "近所の店", "450円", "レッグプレス", "ジム", "07:00", "07:45"):
+        assert detail in result.text
+    assert result.fallback_used
+    assert diary.safe_diary({"Data Status": "{}"}, "2026-12-02") == "2026-12-02"
+
+
+def test_model_citing_a_list_does_not_drop_the_other_entries(monkeypatch):
+    monkeypatch.setattr(diary, "chat_completion", lambda **_: json.dumps({
+        "sentences": [{"text": "7時53分に店Aで400円の決済があった。", "sources": ["Expenses"], "certainty": "recorded"}],
+        "advice": [],
+    }))
+    result = diary.generate_diary_result({"Expenses": "07:53 店A（400円）、店B（800円）"}, "2026-12-02")
+    assert "店B（800円）" in result.text
+    assert result.text.count("店A") == 1
 
 
 def test_grounded_output_keeps_claim_sources_and_program_totals(monkeypatch):
@@ -154,9 +207,11 @@ def test_unusable_response_falls_back_to_saved_records(monkeypatch, answer, reas
 ])
 def test_auxiliary_references_do_not_turn_location_into_work_evidence(extra, value):
     fields = {"Location Stays": "職場として記録された場所に滞在", extra: value}
-    assert "unsupported_activity_from_location" in diary.validate_sentences([
+    sources = diary.diary_sources(fields)
+    expected = "unsupported_activity_from_location" if extra in sources else "unknown_source"
+    assert expected in diary.validate_sentences([
         {"text": "滞在先で働きました。", "sources": ["Location Stays", extra], "certainty": "recorded"},
-    ], diary.diary_sources(fields))
+    ], sources)
 
 
 @pytest.mark.parametrize("text", [
