@@ -164,6 +164,7 @@ try {
       Merchant: richText(`店${index + 1}`),
       Amount: { number: 100 * (index + 1) },
       Date: { date: { start: index === 0 ? `${targetDate}T07:53:00+09:00` : targetDate } },
+      "Received At": { date: { start: index === 1 ? `${targetDate}T08:05:00+09:00` : null } },
     } });
   };
   const expensesResponse = await readDailyLog();
@@ -174,6 +175,8 @@ try {
   assert.equal(expenses.items.length, 4);
   assert.equal(expenses.items.find((item: { title: string }) => item.title === "店1").occurred_at,
     `${targetDate}T07:53:00+09:00`);
+  assert.equal(expenses.items.find((item: { title: string }) => item.title === "店2").received_at,
+    `${targetDate}T08:05:00+09:00`);
 } finally {
   globalThis.fetch = originalFetch;
 }

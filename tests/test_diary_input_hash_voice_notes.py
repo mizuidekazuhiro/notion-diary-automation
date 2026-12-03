@@ -29,10 +29,11 @@ def test_diary_reads_all_expense_details_and_uses_only_recorded_times():
     summary = parse_daily_log_payload({"found": True, "expenses": {
         "total": 1200, "count": 2, "top": [{"title": "店B", "amount": 800}], "remaining": 1,
         "items": [{"title": "店A", "amount": 400, "occurred_at": "2026-12-01T22:53:00Z"},
-                  {"title": "店B", "amount": 800, "occurred_at": "2026-12-02"}],
+                  {"title": "店B", "amount": 800, "occurred_at": "2026-12-02",
+                   "received_at": "2026-12-02T08:05:00+09:00"}],
     }}, target_date="2026-12-02")
     fields = diary_inputs.build_diary_input_fields(summary).fields
-    assert fields["Expenses"] == "07:53 店A（400円）、店B（800円）"
+    assert fields["Expenses"] == "07:53 店A（400円）、08:05（通知） 店B（800円）"
 
 
 def test_diary_comparisons_use_one_history_read_and_only_valid_prior_measurements(monkeypatch):
