@@ -8,9 +8,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from math import isfinite
+from statistics import mean, median
 from typing import NamedTuple
 
-from publish.read_daily_log import DailyLogSummary
+from ingest.http_client import fetch_json
+from publish.read_daily_log import DailyLogSummary, parse_daily_log_payload
 from scripts.data_status import metric_status, source_states
 
 
@@ -24,6 +29,80 @@ class DiaryInputFields(NamedTuple):
 DIARY_GENERATED_FIELDS = {
     "Today advice", "Sleep Analysis JP", "Today Condition Forecast JP",
 }
+JST = timezone(timedelta(hours=9))
+
+
+def diary_local_datetime(value: str | None) -> datetime | None:
+    if not value or "T" not in value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(JST) if parsed.tzinfo else parsed.replace(tzinfo=JST)
+    except ValueError:
+        return None
+
+
+def load_diary_comparisons(
+    *, daily_log_read_url: str, bearer_token: str | None, target_date: str,
+) -> dict:
+    """Read a bounded history window once and provide only calculated comparisons."""
+    if not bearer_token:
+        return {}
+    target = date.fromisoformat(target_date)
+    end = (target - timedelta(days=1)).isoformat()
+    start = (target - timedelta(days=30)).isoformat()
+    try:
+        payload = fetch_json(f"{daily_log_read_url.rstrip('/')}/history?start={start}&end={end}", bearer_token)
+    except Exception as exc:
+        logging.warning("diary_comparison_history_unavailable error=%s", type(exc).__name__)
+        return {}
+    items = payload.get("items")
+    if not isinstance(items, list):
+        return {}
+    rows = [item for item in items if isinstance(item, dict) and isinstance(item.get("target_date"), str)]
+    date_counts = Counter(item["target_date"] for item in rows)
+    past = []
+    for item in rows:
+        day = item["target_date"]
+        if date_counts[day] != 1 or not start <= day <= end:
+            continue
+        try:
+            if summary := parse_daily_log_payload({**item, "found": True}, target_date=day):
+                past.append(summary)
+        except (ValueError, TypeError):
+            continue
+
+    comparisons = {}
+    for days in (7, 30):
+        cutoff = (target - timedelta(days=days)).isoformat()
+        history = [row for row in past if row.target_date >= cutoff]
+        study = [row for row in history if _valid_history_metric(row, "study", row.study_minutes)]
+        with_sessions = [row for row in study if _valid_history_metric(row, "study", row.study_sessions)]
+        session_days = [row for row in with_sessions if row.study_sessions > 0]
+        workout = [row for row in history if _valid_history_metric(row, "workout", row.workout_duration_min) and row.workout_duration_min > 0]
+        expenses = [row.expenses_total for row in history if _valid_history_metric(row, "expenses", row.expenses_total)]
+        sleep = [row.resolved_sleep_duration_min for row in history
+                 if _valid_history_metric(row, "sleep", row.resolved_sleep_duration_min)
+                 and (wake := diary_local_datetime(row.sleep_end)) and wake.date().isoformat() > row.target_date]
+        metrics = (
+            ("学習時間（分）", "平均", mean, [row.study_minutes for row in study]),
+            ("学習回数（回）", "平均", mean, [row.study_sessions for row in with_sessions]),
+            ("運動した日の運動時間（分）", "平均", mean, [row.workout_duration_min for row in workout]),
+            ("支出（円）", "中央値", median, expenses),
+            ("その日の夜の睡眠時間（分）", "中央値", median, sleep),
+        )
+        period = {label: {stat: round(aggregate(values), 1), "記録日数": len(values)}
+                  for label, stat, aggregate, values in metrics if values}
+        if session_days:
+            weighted_average = sum(row.study_minutes for row in session_days) / sum(row.study_sessions for row in session_days)
+            period["1回あたりの学習時間（分）"] = {"平均": round(weighted_average, 1), "記録日数": len(session_days)}
+        if period:
+            comparisons[f"直前{days}日間"] = period
+    return comparisons
+
+
+def _valid_history_metric(summary: DailyLogSummary, group: str, value: float | None) -> bool:
+    return value is not None and isfinite(value) and value >= 0 and metric_status(summary, group, value) in {"observed", "confirmed_zero"}
 
 
 def _build_done_tasks_detail_text(summary: "DailyLogSummary") -> str:
@@ -41,13 +120,16 @@ def _build_done_tasks_detail_text(summary: "DailyLogSummary") -> str:
 
 def build_diary_input_fields(summary: "DailyLogSummary", *, voice_diary_notes_text: str = "") -> DiaryInputFields:
     expenses_details = ""
-    if summary.expenses.top:
+    if expenses := (summary.expenses.items or summary.expenses.top):
         parts: list[str] = []
-        for item in summary.expenses.top:
-            title = item.title.strip() or "Untitled"
-            parts.append(f"{title} ({int(item.amount) if float(item.amount).is_integer() else item.amount})")
-        if summary.expenses.remaining > 0:
-            parts.append(f"ほか{summary.expenses.remaining}件")
+        for item in expenses:
+            title = item.title.strip() or "支払い"
+            occurred_at = diary_local_datetime(item.occurred_at)
+            if occurred_at:
+                when = occurred_at.strftime("%H:%M" if occurred_at.date().isoformat() == summary.target_date else "%m/%d %H:%M")
+                title = f"{when} {title}"
+            amount = f"{item.amount:,.2f}".rstrip("0").rstrip(".")
+            parts.append(f"{title}（{amount}円）")
         expenses_details = "、".join(parts)
 
     done_tasks_detail = _build_done_tasks_detail_text(summary)
@@ -62,6 +144,7 @@ def build_diary_input_fields(summary: "DailyLogSummary", *, voice_diary_notes_te
         ("Place", summary.place),
         ("Mood", summary.mood),
         ("Notes", summary.notes),
+        ("Weather", summary.weather_summary or summary.weather_label),
         ("Done Count", str(summary.done_count) if summary.done_count is not None else None),
         ("Done Tasks", "、".join(summary.done_tasks) if summary.done_tasks else None),
         ("Done Tasks Detail", done_tasks_detail),

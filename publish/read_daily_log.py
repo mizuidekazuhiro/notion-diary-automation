@@ -243,6 +243,7 @@ class ExpenseItem:
     title: str
     amount: float
     url: str
+    occurred_at: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -251,6 +252,7 @@ class ExpenseSummary:
     count: int
     top: List[ExpenseItem]
     remaining: int
+    items: List[ExpenseItem] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -390,22 +392,25 @@ def read_daily_log(
     return parse_daily_log_payload(payload, target_date=target_date)
 
 
+def _parse_expense_items(raw_items: object) -> list[ExpenseItem]:
+    if not isinstance(raw_items, list):
+        return []
+    return [
+        ExpenseItem(
+            title=str(item.get("title") or ""),
+            amount=float(item.get("amount") or 0),
+            url=str(item.get("url") or ""),
+            occurred_at=_safe_text(item.get("occurred_at")),
+        )
+        for item in raw_items if isinstance(item, dict)
+    ]
+
+
 def parse_daily_log_payload(payload: Mapping[str, Any], *, target_date: str) -> Optional[DailyLogSummary]:
     if not payload.get("found"):
         return None
 
     expenses_payload = _safe_mapping(payload.get("expenses") if isinstance(payload, Mapping) else None)
-    top_entries: List[ExpenseItem] = []
-    if isinstance(expenses_payload, dict):
-        top_payload = expenses_payload.get("top", [])
-        if isinstance(top_payload, list):
-            for item in top_payload:
-                if not isinstance(item, dict):
-                    continue
-                title = str(item.get("title") or "")
-                amount = float(item.get("amount") or 0)
-                url = str(item.get("url") or "")
-                top_entries.append(ExpenseItem(title=title, amount=amount, url=url))
 
     done_tasks_detail_payload = payload.get("done_tasks_detail", []) or []
     done_tasks_detail: List[DoneTaskDetail] = []
@@ -427,8 +432,9 @@ def parse_daily_log_payload(payload: Mapping[str, Any], *, target_date: str) -> 
     expenses_summary = ExpenseSummary(
         total=float(expenses_payload.get("total") or 0),
         count=int(expenses_payload.get("count") or 0),
-        top=top_entries,
+        top=_parse_expense_items(expenses_payload.get("top")),
         remaining=int(expenses_payload.get("remaining") or 0),
+        items=_parse_expense_items(expenses_payload.get("items")),
     )
 
     location_summary, location_summary_source = _resolve_location_summary(payload)

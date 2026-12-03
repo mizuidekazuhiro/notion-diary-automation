@@ -45,6 +45,7 @@ from scripts.diary_inputs import (
     DIARY_GENERATED_FIELDS,
     _build_done_tasks_detail_text,
     build_diary_input_fields,
+    load_diary_comparisons,
     _normalize_hash_value,
     _build_input_hash,
     _redacted_hash_summary,
@@ -1912,6 +1913,11 @@ def _generate_and_save_diary(
     if voice_notes_text:
         logging.info("voice_diary_notes_added_to_diary_inputs target_date=%s count=%s chars=%s", summary.target_date, len(voice_notes), len(voice_notes_text))
     diary_input_fields, skipped_fields, input_overview, skipped_reason_by_field = build_diary_input_fields(summary, voice_diary_notes_text=voice_notes_text)
+    comparisons = load_diary_comparisons(
+        daily_log_read_url=config.daily_log_read_url, bearer_token=config.bearer_token, target_date=summary.target_date,
+    )
+    if comparisons:
+        diary_input_fields["Past Comparisons"] = json.dumps(comparisons, ensure_ascii=False, sort_keys=True)
     _assert_diary_input_consistency(diary_input_fields)
     diary_hash_payload, diary_hash_summary = _build_diary_hash_payload(summary, diary_input_fields)
     current_input_hash, normalized_hash_payload, _ = _build_input_hash(diary_hash_payload)

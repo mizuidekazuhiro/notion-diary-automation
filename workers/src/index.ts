@@ -5157,6 +5157,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
           title,
           amount,
           url,
+          occurred_at: getDateStartFromProperty(expenseProperties[expensesPropertyNames.date]),
           createdTime:
             typeof expensePage.created_time === "string"
               ? expensePage.created_time
@@ -5165,8 +5166,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
       }),
     )
   ).filter(
-    (entry): entry is { title: string; amount: number; url: string; createdTime: string } =>
-      Boolean(entry),
+    (entry) => entry !== null,
   );
 
   const expensesCount = expensesRelationIds.length;
@@ -5261,6 +5261,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
         count: expensesCount,
         top: expensesTop,
         remaining: expensesRemaining,
+        items: expenseEntries.map(({ title, amount, url, occurred_at }) => ({ title, amount, url, occurred_at })),
       },
       "Location summary (GPT)": locationSummaryFields.locationSummaryGpt,
       "Location summary": locationSummaryFields.locationSummaryLegacy,

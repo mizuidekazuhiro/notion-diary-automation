@@ -147,6 +147,33 @@ try {
     { page_size: 100, filter: lookupFilter },
     { page_size: 100, filter: lookupFilter, start_cursor: "second-page" },
   ]);
+
+  const expenseIds = ["expense-1", "expense-2", "expense-3", "expense-4"];
+  globalThis.fetch = async (url) => {
+    const path = String(url);
+    if (path.endsWith("/databases/read-contract")) return Response.json({ properties: schema });
+    if (path.endsWith("/query")) {
+      const page = { ...dateMatch, properties: {
+        ...dateMatch.properties, Expenses: { relation: expenseIds.map((id) => ({ id })) },
+      }};
+      return Response.json({ results: [page], has_more: false });
+    }
+    const index = expenseIds.findIndex((id) => path.endsWith(`/pages/${id}`));
+    assert.ok(index >= 0);
+    return Response.json({ properties: {
+      Merchant: richText(`店${index + 1}`),
+      Amount: { number: 100 * (index + 1) },
+      Date: { date: { start: index === 0 ? `${targetDate}T07:53:00+09:00` : targetDate } },
+    } });
+  };
+  const expensesResponse = await readDailyLog();
+  assert.equal(expensesResponse.status, 200);
+  const { expenses } = await expensesResponse.json() as any;
+  assert.equal(expenses.top.length, 3);
+  assert.equal(expenses.remaining, 1);
+  assert.equal(expenses.items.length, 4);
+  assert.equal(expenses.items.find((item: { title: string }) => item.title === "店1").occurred_at,
+    `${targetDate}T07:53:00+09:00`);
 } finally {
   globalThis.fetch = originalFetch;
 }

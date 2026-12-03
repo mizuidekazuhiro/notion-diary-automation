@@ -26,6 +26,8 @@ def diary_review_details(summary: DailyLogSummary) -> str:
         return ""
     if evidence.get("source_page_id") and evidence["source_page_id"] != getattr(summary, "page_id", None):
         return ""
+    if evidence.get("coverage_in_body") is True:
+        return ""
     records = evidence.get("supplemental_records")
     if not isinstance(records, dict):
         return ""
