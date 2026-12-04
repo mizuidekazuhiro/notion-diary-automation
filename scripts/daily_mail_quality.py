@@ -139,7 +139,7 @@ def build_quality_report(
     evidence_text = _text(_get(summary, "diary_evidence_json"))
     if evidence_text:
         try:
-            from scripts.diary_generator import validate_sentences
+            from scripts.diary_generator import diary_response_errors, render_sourced_diary, validate_sentences
             evidence = json.loads(evidence_text)
             import hashlib
             actual_diary = _text(_get(summary, "diary"))
@@ -147,10 +147,18 @@ def build_quality_report(
                     or evidence.get("input_hash") != _get(summary, "diary_input_hash")
                     or evidence.get("text_hash") != hashlib.sha256(actual_diary.strip().encode()).hexdigest()):
                 _add_issue(issues, "diary_evidence_mismatch", "error", "送信する日記と保存した本文・対象日・入力版が一致しません。")
-            if evidence.get("claims"):
-                expected_text = target_date + "\n" + "\n".join(item.get("text", "") for item in evidence["claims"])
-                if actual_diary.strip() != expected_text.strip():
-                    _add_issue(issues, "diary_claim_text_mismatch", "error", "保存した各文と送信する日記が一致しません。")
+            claims = evidence.get("claims", [])
+            expected_text = None
+            if evidence.get("coverage_in_body") is True:
+                advice = evidence.get("advice_claims", [])
+                if any(not isinstance(section, list) or (section and diary_response_errors(section))
+                       for section in (claims, advice)):
+                    raise ValueError("invalid_saved_diary_sections")
+                expected_text = render_sourced_diary(target_date, evidence.get("inputs", {}), claims, advice)
+            elif claims:
+                expected_text = target_date + "\n" + "\n".join(item.get("text", "") for item in claims)
+            if expected_text is not None and actual_diary.strip() != expected_text.strip():
+                _add_issue(issues, "diary_claim_text_mismatch", "error", "保存した各文と送信する日記が一致しません。")
             if (evidence.get("version") in (None, "sourced-sentences-v1", "sourced-sentences-v2")
                     and evidence.get("claims") and validate_sentences(evidence["claims"], evidence.get("inputs", {}))):
                 _add_issue(issues, "diary_claims_not_grounded", "error", "日記の文と情報源・確度・計算済み数値の照合に失敗しました。")
