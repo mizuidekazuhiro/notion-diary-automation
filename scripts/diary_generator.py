@@ -365,7 +365,7 @@ def diary_response_errors(sentences: Any) -> list[str]:
     return []
 
 
-def _render_diary(target_date: str, sources: Mapping[str, Mapping[str, str]], sentences: list[dict], advice: list[dict]) -> str:
+def render_sourced_diary(target_date: str, sources: Mapping[str, Mapping[str, str]], sentences: list[dict], advice: list[dict]) -> str:
     used = {ref for item in sentences if isinstance(item.get("sources"), list)
             for ref in item["sources"] if isinstance(ref, str)}
     narrative = [item["text"].strip() for item in sentences]
@@ -425,13 +425,13 @@ def generate_diary_result(input_fields: Mapping[str, str], target_date: str) -> 
             advice = _fallback_advice(sources, comparisons) if diary_response_errors(advice) else advice
             evidence["claims"] = sentences
             evidence["advice_claims"] = advice
-            return DiaryResult(_render_diary(target_date, sources, sentences, advice), "success", "ai_reflection", False, [], model, DIARY_PROMPT_VERSION, evidence)
+            return DiaryResult(render_sourced_diary(target_date, sources, sentences, advice), "success", "ai_reflection", False, [], model, DIARY_PROMPT_VERSION, evidence)
     except Exception as exc:
         reasons = [type(exc).__name__]
     evidence["fallback_sources"] = list(sources)
     advice = _fallback_advice(sources, comparisons)
     evidence["advice_claims"] = advice
-    return DiaryResult(_render_diary(target_date, sources, [], advice), "degraded", "deterministic", True, reasons, model, DIARY_PROMPT_VERSION, evidence)
+    return DiaryResult(render_sourced_diary(target_date, sources, [], advice), "degraded", "deterministic", True, reasons, model, DIARY_PROMPT_VERSION, evidence)
 
 
 def generate_diary_from_daily_log(input_fields: Mapping[str, str], target_date: str) -> str:

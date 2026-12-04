@@ -7,6 +7,7 @@ import pytest
 
 from tests.test_mail_preflight_flow import setup_publish
 from tests.test_today_advice_30d_pipeline import _summary
+from scripts import diary_generator
 from scripts.diary_generator import DIARY_PROMPT_VERSION
 from scripts.mail_preflight import preflight_report
 from scripts.mail_dedupe import build_mail_input_snapshot
@@ -46,6 +47,37 @@ def test_mail_preflight_accepts_saved_diary_interpretation(monkeypatch):
     mail = render_mail(row, expense_f_alert=expense, f_risk_alert=risk)
     report = preflight_report(row, mail, expense_f=expense, f_risk=risk, run_id='test')
     assert report['error_count'] == 0
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_mail_preflight_checks_generated_diary_with_supplements_and_advice(monkeypatch, fallback):
+    row, _, expense, risk = setup_publish(monkeypatch)
+
+    def model_response(**kwargs):
+        if fallback:
+            raise TimeoutError
+        return json.dumps({
+            "sentences": [{"text": "今日は25分勉強した。", "sources": ["Study Minutes"], "certainty": "recorded"}],
+            "advice": [{"text": "次も勉強の時間を一枠取ってみてください。", "sources": ["Study Minutes"], "certainty": "inferred"}],
+        }, ensure_ascii=False)
+
+    monkeypatch.setattr(diary_generator, "chat_completion", model_response)
+    result = diary_generator.generate_diary_result({
+        "Study Minutes": "25", "Weather": "晴れ",
+        "Past Comparisons": '{"直前7日間":{"学習時間（分）":{"平均":20,"記録日数":4}}}',
+    }, row.target_date)
+    assert "晴れ" in result.text and "AIからあなたへ" in result.text
+
+    def errors(text):
+        evidence = {**result.evidence, "input_hash": "input-v5", "text_hash": hashlib.sha256(text.encode()).hexdigest()}
+        candidate = replace(row, diary=text, diary_input_hash="input-v5", diary_evidence_json=json.dumps(evidence))
+        mail = render_mail(candidate, expense_f_alert=expense, f_risk_alert=risk)
+        report = preflight_report(candidate, mail, expense_f=expense, f_risk=risk, run_id="test")
+        return {issue["code"] for issue in report["issues"] if issue["severity"] == "error"}
+
+    assert errors(result.text) == set()
+    assert "diary_claim_text_mismatch" in errors(result.text.replace("晴れ", "雨"))
+    assert "diary_claim_text_mismatch" in errors(result.text.split("\n\nAIからあなたへ")[0])
 
 
 def test_source_status_change_invalidates_mail_but_timestamp_does_not():
