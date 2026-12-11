@@ -82,6 +82,7 @@ class Notion:
     def pages(self, method, path, *, params=()):
         seen = set()
         cursor = None
+        page_count = 0
         while True:
             values = {"page_size": 100}
             if cursor:
@@ -90,6 +91,9 @@ class Notion:
                 data = self.read(method, path, json=values, params=params)
             else:
                 data = self.read(method, path, params=values)
+            page_count += 1
+            if page_count % 10 == 0:
+                logging.info("expense_reconcile_query_progress pages=%s", page_count)
             yield from data["results"]
             if not data.get("has_more"):
                 return
@@ -182,6 +186,7 @@ def main():
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
         handlers=[RotatingFileHandler(state / "expense-reconcile.log", maxBytes=262144, backupCount=2, encoding="utf-8")],
     )
+    logging.info("expense_reconcile_started apply=%s", args.apply)
     token = os.environ["NOTION_TOKEN"]
     expenses_db = os.environ["EXPENSES_DB_ID"]
     diary_db = os.environ["DAILY_LOG_DB_ID"]
@@ -199,6 +204,7 @@ def main():
             raise RuntimeError("expense_reconcile_schema_mismatch")
     title = next(k for k, v in diary_schema.items() if v["type"] == "title")
     expenses = notion.database(expenses_db, expense_schema, (date_prop, received_prop, amount_prop, "FamilyCard", "F", "Currency"))
+    logging.info("expense_reconcile_expense_scan_complete rows=%s", len(expenses))
     daily = notion.database(diary_db, diary_schema, (
         title, "Date", "Target Date", total_prop, relation_prop, "Diary", "Today advice", "Weather",
         "Mail ID", "Location summary (GPT)", "Meal Photos", "Mood", "Notes",
@@ -237,6 +243,7 @@ def main():
             for day in dates
         ]}
     print(json.dumps(summary, ensure_ascii=False), flush=True)
+    logging.info("expense_reconcile_comparison_complete changes=%s", len(changes))
     if changes:
         save(state / f"{stamp}-expense-reconcile-before.json", {"summary": summary, "changes": changes})
     if not args.apply:
@@ -264,6 +271,7 @@ def main():
         save(result_path, outcomes)
     failed = sum(item["status"] == "failed" for item in outcomes)
     print(json.dumps({"rebuilt": len(outcomes) - failed, "failed": failed, "pending": len(ordered) - len(outcomes)}), flush=True)
+    logging.info("expense_reconcile_finished rebuilt=%s failed=%s pending=%s", len(outcomes) - failed, failed, len(ordered) - len(outcomes))
     if failed:
         raise SystemExit(1)
 
