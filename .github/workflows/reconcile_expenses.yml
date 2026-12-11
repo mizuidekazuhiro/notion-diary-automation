@@ -27,7 +27,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install reconciliation dependencies
-        run: python -m pip install -r requirements-expense-reconcile.txt
+        run: python -m pip install --constraint requirements.txt requests
       - name: Reconcile against production Notion
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
