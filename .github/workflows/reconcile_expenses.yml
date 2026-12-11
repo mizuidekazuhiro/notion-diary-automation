@@ -1,0 +1,54 @@
+name: Reconcile Daily Log expenses
+
+on:
+  schedule:
+    - cron: '20 0,6,12,18 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Rebuild dates with a changed total or relation
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-expense-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install reconciliation dependencies
+        run: python -m pip install -r requirements-expense-reconcile.txt
+      - name: Reconcile against production Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          EXPENSES_DB_ID: ${{ secrets.EXPENSES_DB_ID }}
+          DAILY_LOG_DB_ID: ${{ secrets.DAILY_LOG_DB_ID }}
+          DAILY_LOG_UPSERT_URL: ${{ secrets.DAILY_LOG_UPSERT_URL }}
+          WORKERS_BEARER_TOKEN: ${{ secrets.WORKERS_BEARER_TOKEN }}
+          EXPENSES_DAY_START_HOUR: "5"
+          APPLY_EXPENSE_RECONCILIATION: ${{ github.event_name == 'schedule' || inputs.apply }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          state="$(mktemp -d "${RUNNER_TEMP}/expense-reconcile.XXXXXX")"
+          trap 'rm -rf -- "$state"' EXIT
+          args=(--state-dir "$state")
+          if [[ "$APPLY_EXPENSE_RECONCILIATION" == "true" ]]; then
+            args+=(--apply)
+          fi
+          if ! python -m scripts.reconcile_expenses "${args[@]}" >"$state/output.log" 2>&1; then
+            echo "::error::Expense reconciliation failed. Run the local audit for private diagnostics."
+            exit 1
+          fi
+          echo 'Expense reconciliation finished successfully.'
