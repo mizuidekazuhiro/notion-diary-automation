@@ -131,6 +131,7 @@ def test_expense_f_uses_default_props_and_ignores_category(monkeypatch: pytest.M
                     {
                         "created_time": "2026-03-20T09:00:00+09:00",
                         "properties": {
+                            "F": {"type": "checkbox", "checkbox": True},
                             "Amount": {"type": "number", "number": 1234},
                             "Merchant": {"type": "rich_text", "rich_text": [{"plain_text": "Shop"}]},
                             "Received At": {"type": "date", "date": {"start": "2026-03-20T09:00:00+09:00"}},

@@ -1,3 +1,4 @@
+import { expenseDateFilter, expenseDayStartHour, resolveExpenseDate, shiftExpenseDay } from "./domain/expense_date";
 import {
   type NotionPropertyType,
   type ExpectedProperty,
@@ -498,64 +499,12 @@ function normalizeMoodInput(rawMood: string): (typeof MOOD_OPTIONS)[number] | un
   return undefined;
 }
 
-function getExpensesDayStartHour(env: Env): number {
-  const raw = env.EXPENSES_DAY_START_HOUR ?? env.CANONICAL_DAY_BOUNDARY_HOUR ?? "5";
-  const dayStartHour = Number(raw);
-  if (!Number.isInteger(dayStartHour) || dayStartHour < 0 || dayStartHour > 23) {
-    throw new Error(
-      `EXPENSES_DAY_START_HOUR must be an integer between 0 and 23. raw=${raw}`,
-    );
-  }
-  console.log(
-    `INFO: EXPENSES_DAY_START_HOUR raw=${JSON.stringify(raw)} parsed=${dayStartHour}`,
-  );
-  return dayStartHour;
-}
-
-function resolveExpensesAggregationWindow(targetDate: string, dayStartHour: number): {
-  startJst: string;
-  endJst: string;
-} {
-  const startJst = formatJstDateTime(targetDate, formatJstTimeFromHour(dayStartHour));
-  const endJst = formatJstDateTime(
-    addDaysToJstDate(targetDate, 1),
-    formatJstTimeFromHour(dayStartHour),
-  );
-  return { startJst, endJst };
-}
-
-function formatJstTimeFromHour(hour: number): string {
-  return `${String(hour).padStart(2, "0")}:00:00`;
-}
-
-function parseExpenseCreatedTimeMs(page: Record<string, any>): number {
-  const raw = typeof page.created_time === "string" ? page.created_time : "";
-  const timestampMs = Date.parse(raw);
-  return Number.isNaN(timestampMs) ? Number.NaN : timestampMs;
-}
-
 function isFamilyCardExpense(page: Record<string, any>): boolean {
   const familyCardProperty = page.properties?.FamilyCard;
   return (
     familyCardProperty?.type === "checkbox"
     && familyCardProperty.checkbox === true
   );
-}
-
-function formatDebugJstDateTime(timestampMs: number): string {
-  if (!Number.isFinite(timestampMs)) {
-    return "invalid";
-  }
-  return new Intl.DateTimeFormat("ja-JP", {
-    timeZone: "Asia/Tokyo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(new Date(timestampMs));
 }
 
 async function notionErrorResponse(
@@ -3621,30 +3570,13 @@ async function handleDailyLogExpensesIngest(
   }
 
   const targetDate = targetDateResult.targetDate;
-  const expensesDayStartHour = getExpensesDayStartHour(env);
-  const expensesWindow = resolveExpensesAggregationWindow(
-    targetDate,
-    expensesDayStartHour,
-  );
-
+  const hour = expenseDayStartHour(env.EXPENSES_DAY_START_HOUR ?? env.CANONICAL_DAY_BOUNDARY_HOUR);
   const expensesPropertyNames = getExpensesPropertyNames(env);
   const dailyLogExpensesPropertyNames = getDailyLogExpensesPropertyNames(env);
-
-  const { startJst, endJst } = expensesWindow;
-  const filter = {
-    and: [
-      {
-        timestamp: "created_time",
-        created_time: { on_or_after: startJst },
-      },
-      {
-        timestamp: "created_time",
-        created_time: { before: endJst },
-      },
-    ],
-  };
-
-  console.log(`INFO: expense aggregation window start_jst=${startJst} end_jst=${endJst}`);
+  const filter = expenseDateFilter(
+    targetDate, shiftExpenseDay(targetDate, 1), hour,
+    expensesPropertyNames.date, expensesPropertyNames.receivedAt,
+  );
 
   let expensePages: Record<string, any>[] = [];
   try {
@@ -3656,29 +3588,17 @@ async function handleDailyLogExpensesIngest(
     throw error;
   }
 
-  const startMs = Date.parse(startJst);
-  const endMs = Date.parse(endJst);
+  const seen = new Set<string>();
   const filteredExpensePages = expensePages.filter((page) => {
-    if (isFamilyCardExpense(page)) {
+    if (!page.id || seen.has(page.id) || page.archived || page.in_trash || isFamilyCardExpense(page)) {
       return false;
     }
-    const timestampMs = parseExpenseCreatedTimeMs(page);
-    return Number.isFinite(timestampMs) && timestampMs >= startMs && timestampMs < endMs;
+    const attribution = resolveExpenseDate(page, hour, expensesPropertyNames.date, expensesPropertyNames.receivedAt);
+    if (attribution?.day !== targetDate) return false;
+    seen.add(page.id);
+    return true;
   });
-
-  const sampleCreatedTimeLogs = expensePages.slice(0, 3).map((page) => {
-    const rawCreatedTime = typeof page.created_time === "string" ? page.created_time : "";
-    const createdTimeMs = parseExpenseCreatedTimeMs(page);
-    return {
-      id: page.id ?? null,
-      created_time: rawCreatedTime || null,
-      created_time_jst: formatDebugJstDateTime(createdTimeMs),
-    };
-  });
-
-  console.log(
-    `INFO: expenses fetched_count=${expensePages.length} filtered_count=${filteredExpensePages.length} sample_created_time=${JSON.stringify(sampleCreatedTimeLogs)}`,
-  );
+  console.info("expense_aggregation", { targetDate, fetched: expensePages.length, matched: filteredExpensePages.length });
 
   const pageIds = filteredExpensePages.map((page) => page.id).filter(Boolean);
   const total = filteredExpensePages.reduce((acc, page) => {

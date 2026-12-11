@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from scripts.ai_models import model_for
+from scripts.expense_date import day_start_hour, expense_date_filter, resolve_expense_date
 from scripts.openai_chat_utils import chat_completion
 
 NOTION_VERSION = "2022-06-28"
@@ -565,28 +566,16 @@ def parse_expenses(
         if family_card_prop.get("type") == "checkbox" and family_card_prop.get("checkbox") is True:
             continue
 
-        received_at_prop = props.get(cfg.expense_received_at_prop, {})
-        date_prop = props.get(cfg.expense_date_prop, {})
-
-        event_time: datetime | None = None
-        display_time = "（時刻不明）"
-
-        received_at_obj = received_at_prop.get("date") if received_at_prop.get("type") == "date" else None
-        date_obj = date_prop.get("date") if date_prop.get("type") == "date" else None
-
-        if received_at_obj and received_at_obj.get("start"):
-            event_time = parse_datetime(received_at_obj["start"])
-            if not (window_start <= event_time < window_end):
-                continue
-            display_time = _fmt_time(event_time)
-        elif date_obj and date_obj.get("start"):
-            expense_date = date_obj["start"][:10]
-            start_date = window_start.astimezone(ZoneInfo(cfg.tz)).date().isoformat()
-            end_date = window_end.astimezone(ZoneInfo(cfg.tz)).date().isoformat()
-            if not (start_date <= expense_date < end_date):
-                continue
-        else:
+        attribution = resolve_expense_date(
+            page, day_start_hour(), cfg.expense_date_prop, cfg.expense_received_at_prop,
+        )
+        if attribution is None:
             continue
+        day, instant, date_only, _ = attribution
+        if not (window_start.date().isoformat() <= day < window_end.date().isoformat()):
+            continue
+        event_time = None if date_only else instant
+        display_time = "（時刻不明）" if date_only else _fmt_time(instant)
 
         merchant = rich_text_plain(props.get(cfg.expense_merchant_prop, {})).strip() or extract_task_title(props)
         # 場所推定に使えない加盟店は除外
@@ -887,30 +876,13 @@ def collect_location_payload(notion: NotionClient, cfg: Config, window_start: da
     task_pages = notion.query_database(cfg.task_db_id, task_query)
     expense_pages: list[dict[str, Any]] = []
     if cfg.expenses_db_id:
+        date_filter = expense_date_filter(
+            window_start.date().isoformat(), window_end.date().isoformat(), day_start_hour(),
+            cfg.expense_date_prop, cfg.expense_received_at_prop,
+        )
         family_card_filter = {"property": cfg.expense_family_card_prop, "checkbox": {"equals": False}}
-        expense_or_candidates: list[dict[str, Any] | None] = [
-            {
-                "and": [
-                    {"property": cfg.expense_received_at_prop, "date": {"on_or_after": window_start.isoformat()}},
-                    {"property": cfg.expense_received_at_prop, "date": {"before": window_end.isoformat()}},
-                    family_card_filter,
-                ]
-            },
-            {
-                "and": [
-                    {"property": cfg.expense_received_at_prop, "date": {"is_empty": True}},
-                    {"property": cfg.expense_date_prop, "date": {"on_or_after": window_start.date().isoformat()}},
-                    {"property": cfg.expense_date_prop, "date": {"before": window_end.date().isoformat()}},
-                    family_card_filter,
-                ]
-            },
-        ]
-        expense_or_filters = _build_valid_or_conditions(expense_or_candidates, "expenses_query")
         expense_query = {
-            "filter": {
-                "or": expense_or_filters
-            },
-            "sorts": [{"property": cfg.expense_received_at_prop, "direction": "ascending"}],
+            "filter": {"or": [{"and": [family_card_filter, *clause["and"]]} for clause in date_filter["or"]]},
             "page_size": 100,
         }
         expense_pages = notion.query_database(cfg.expenses_db_id, expense_query)

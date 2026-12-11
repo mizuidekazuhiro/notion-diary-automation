@@ -201,7 +201,7 @@ class MainTests(unittest.TestCase):
         tasks = parse_tasks(pages, window_start, window_end)
         self.assertEqual(tasks[0].title, "定例ミーティング")
 
-    def test_parse_expenses_uses_received_at_then_date(self):
+    def test_parse_expenses_uses_date_then_received_at(self):
         cfg = Config(
             notion_token="n",
             stay_sessions_db_id="s",
@@ -231,7 +231,7 @@ class MainTests(unittest.TestCase):
         window_end = datetime.fromisoformat("2026-02-16T05:00:00+09:00")
         expenses = parse_expenses(pages, cfg, window_start, window_end)
         self.assertEqual(len(expenses), 2)
-        self.assertEqual(expenses[0].display_time, "19:30")
+        self.assertEqual(expenses[0].display_time, "（時刻不明）")
         self.assertEqual(expenses[1].display_time, "（時刻不明）")
 
 

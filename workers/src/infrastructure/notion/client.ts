@@ -129,6 +129,7 @@ export async function queryDatabaseAll(
   const results: Record<string, any>[] = [];
   let hasMore = true;
   let startCursor: string | undefined;
+  const cursors = new Set<string>();
 
   while (hasMore) {
     const body: Record<string, any> = {
@@ -150,6 +151,10 @@ export async function queryDatabaseAll(
     results.push(...(data.results ?? []));
     hasMore = data.has_more ?? false;
     startCursor = data.next_cursor ?? undefined;
+    if (hasMore) {
+      if (!startCursor || cursors.has(startCursor)) throw new Error("notion_invalid_pagination");
+      cursors.add(startCursor);
+    }
   }
 
   return results;

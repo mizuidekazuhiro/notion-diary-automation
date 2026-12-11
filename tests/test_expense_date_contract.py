@@ -1,0 +1,86 @@
+from datetime import datetime
+
+import pytest
+
+from scripts.expense_date import resolve_expense_date
+from scripts.expense_f_aggregator import aggregate_expense_f_for_dates
+from scripts.reconcile_expenses import changes_for_day, expected_expenses
+
+
+def expense(date=None, received=None, *, created="2026-12-11T03:48:00Z", id="a", amount=21000, f=True, family=False):
+    return {"id": id, "created_time": created, "properties": {
+        "Date": {"date": {"start": date} if date else None},
+        "Received At": {"date": {"start": received} if received else None},
+        "Amount": {"type": "number", "number": amount},
+        "F": {"checkbox": f}, "FamilyCard": {"checkbox": family},
+    }}
+
+
+@pytest.mark.parametrize(("raw_date", "received", "created", "day", "source", "date_only"), [
+    ("2026-12-10T18:00:00+09:00", None, "2026-12-11T03:48:00Z", "2026-12-10", "Date", False),
+    ("2026-12-11T14:00:00+09:00", None, "2026-12-11T05:05:00Z", "2026-12-11", "Date", False),
+    ("2026-12-07T12:00:00+09:00", None, "2026-12-11T03:48:00Z", "2026-12-07", "Date", False),
+    ("2026-12-10", "2026-12-11T08:00:00+09:00", "2026-12-11T03:48:00Z", "2026-12-10", "Date", True),
+    ("2026-12-10T20:00:00Z", None, "2026-12-11T03:48:00Z", "2026-12-11", "Date", False),
+    ("2026-12-11T04:59:59+09:00", None, "2026-12-11T03:48:00Z", "2026-12-10", "Date", False),
+    ("2026-12-11T05:00:00+09:00", None, "2026-12-11T03:48:00Z", "2026-12-11", "Date", False),
+    (None, "2026-12-10T19:59:59Z", "2026-12-11T03:48:00Z", "2026-12-10", "Received At", False),
+    (None, None, "2026-12-11T03:48:00Z", "2026-12-11", "created_time", False),
+    ("2026-11-30T18:00:00+09:00", None, "2026-12-02T03:48:00Z", "2026-11-30", "Date", False),
+    ("2026-12-31T18:00:00+09:00", None, "2027-01-02T03:48:00Z", "2026-12-31", "Date", False),
+])
+def test_date_contract(raw_date, received, created, day, source, date_only):
+    actual = resolve_expense_date(expense(raw_date, received, created=created), 5)
+    assert (actual[0], actual[3], actual[2]) == (day, source, date_only)
+    assert actual[1].tzinfo.key == "Asia/Tokyo"
+
+
+def test_f_pagination_and_metadata_changes(monkeypatch):
+    from scripts import expense_f_aggregator as module
+
+    class Response:
+        status_code = 200
+        def __init__(self, payload):
+            self.payload = payload
+        def json(self):
+            return self.payload
+
+    monkeypatch.setenv("NOTION_TOKEN", "test")
+    monkeypatch.setenv("EXPENSES_DB_ID", "test")
+    monkeypatch.setenv("EXPENSES_DAY_START_HOUR", "5")
+    schema = {k: {"type": "date"} for k in ("Date", "Received At")}
+    schema.update({k: {} for k in ("F", "FamilyCard", "Merchant", "Amount")})
+    monkeypatch.setattr(module, "_fetch_schema", lambda **_: (schema, {}))
+    late = expense("2026-12-10T18:00:00+09:00")
+    no_f = expense("2026-12-10", id="off", f=False)
+    family = expense("2026-12-10", id="family", family=True)
+    fallback = expense(None, "2026-12-11T01:30:00Z", id="fallback", amount=20)
+    calls = []
+    def post(*args, json, **kwargs):
+        calls.append(json)
+        if json.get("start_cursor"):
+            return Response({"results": [late, no_f, family, fallback], "has_more": False})
+        return Response({"results": [late], "has_more": True, "next_cursor": "page-2"})
+    monkeypatch.setattr(module.requests, "post", post)
+    rows = aggregate_expense_f_for_dates(["2026-12-10", "2026-12-11"])
+    assert rows["2026-12-10"].total == 21000
+    assert rows["2026-12-10"].count == 1
+    assert datetime.fromisoformat(rows["2026-12-10"].first_time).hour == 18
+    assert rows["2026-12-11"].total == 20
+    assert calls[1]["start_cursor"] == "page-2"
+    assert len(calls[0]["filter"]["or"]) == 3
+
+
+def test_rebuild_move_edit_delete_and_idempotence():
+    moved = expense("2026-12-09", amount=100)
+    edited = expense("2026-12-10", id="b", amount=250)
+    excluded = expense("2026-12-10", id="c", amount=500, family=True)
+    expected, _ = expected_expenses([moved, edited, excluded], 5, "Date", "Received At", "Amount")
+    stale = {"id": "daily", "properties": {"total": {"number": 700}}}
+    new_day = changes_for_day("2026-12-09", expected["2026-12-09"], None, [], "total")
+    assert (new_day["after_total"], new_day["after_relation"]) == (100, ["a"])
+    old_day = changes_for_day("2026-12-10", expected["2026-12-10"], stale, ["a", "b", "deleted"], "total")
+    assert (old_day["after_total"], old_day["after_relation"]) == (250, ["b"])
+    stale["properties"]["total"]["number"] = 250
+    assert changes_for_day("2026-12-10", expected["2026-12-10"], stale, ["b"], "total") is None
+    assert changes_for_day("2026-12-10", {}, stale, ["b"], "total")["after_total"] == 0

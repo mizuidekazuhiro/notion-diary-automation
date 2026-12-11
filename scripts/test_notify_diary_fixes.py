@@ -69,9 +69,9 @@ def test_expense_f_created_time_fallback_and_no_category(monkeypatch) -> None:
     with patch("scripts.expense_f_aggregator._fetch_schema", return_value=(schema, {"ok": True})), patch("scripts.expense_f_aggregator.requests.post", side_effect=_post):
         result = aggregate_expense_f_for_dates(["2026-03-28"])["2026-03-28"]
     assert result.data_status == "no_results"
-    assert result.debug_summary["filter_strategy"] == "created_time_fallback"
+    assert result.debug_summary["filter_strategy"] == "date_precedence"
     assert result.debug_summary["resolved_props"]["category"]["resolved_name"] in {None, "Category"}
-    assert calls and calls[0]["filter"]["and"][1]["timestamp"] == "created_time"
+    assert calls and calls[0]["filter"]["or"][0]["and"][1]["timestamp"] == "created_time"
 
 
 def test_expense_f_query_failed_logs_exception(monkeypatch) -> None:

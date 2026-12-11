@@ -4,14 +4,14 @@ import os
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
 import requests
 
+from scripts.expense_date import JST, day_start_hour, expense_date_filter, resolve_expense_date
+
 NOTION_VERSION = "2022-06-28"
-JST = ZoneInfo("Asia/Tokyo")
 
 
 @dataclass(frozen=True)
@@ -133,41 +133,26 @@ def aggregate_expense_f_for_dates(target_dates: list[str]) -> dict[str, ExpenseF
         return {d: unavailable for d in target_dates}
 
     target_set = set(target_dates)
-    start_day = min(datetime.fromisoformat(d).replace(tzinfo=JST) for d in target_set)
-    end_day = max(datetime.fromisoformat(d).replace(tzinfo=JST) for d in target_set) + timedelta(days=1)
-    if _is_date_prop(schema, names.get("date")):
-        date_filter = [
-            {"property": names["date"], "date": {"on_or_after": start_day.date().isoformat()}},
-            {"property": names["date"], "date": {"before": end_day.date().isoformat()}},
-        ]
-        filter_strategy = "expense_date_prop"
-        query_time_source = "expense_date"
-    elif _is_date_prop(schema, names.get("received_at")):
-        date_filter = [
-            {"property": names["received_at"], "date": {"on_or_after": start_day.astimezone(JST).isoformat()}},
-            {"property": names["received_at"], "date": {"before": end_day.astimezone(JST).isoformat()}},
-        ]
-        filter_strategy = "received_at_prop"
-        query_time_source = "received_at"
-    else:
-        date_filter = [
-            {"timestamp": "created_time", "created_time": {"on_or_after": start_day.astimezone().isoformat()}},
-            {"timestamp": "created_time", "created_time": {"before": end_day.astimezone().isoformat()}},
-        ]
-        filter_strategy = "created_time_fallback"
-        query_time_source = "created_time"
+    hour = day_start_hour()
+    start = date.fromisoformat(min(target_set))
+    end = date.fromisoformat(max(target_set)) + timedelta(days=1)
+    start_day = datetime.combine(start, time(hour), JST)
+    end_day = datetime.combine(end, time(hour), JST)
+    date_prop = names["date"] if _is_date_prop(schema, names["date"]) else None
+    received_prop = names["received_at"] if _is_date_prop(schema, names["received_at"]) else None
+    filter_strategy = "date_precedence"
+    date_filter = expense_date_filter(start.isoformat(), end.isoformat(), hour, date_prop, received_prop)
     family_prop = _resolve_prop_name(env_value=_env_or_none("EXPENSE_FAMILY_CARD_PROP"), aliases=["FamilyCard"], schema=schema)[0]
-    filter_terms = [{"property": names["f"], "checkbox": {"equals": True}}, *date_filter]
+    checks = [{"property": names["f"], "checkbox": {"equals": True}}]
     if family_prop:
-        # Notion checkbox filters support equals/does_not_equal, not is_empty.
-        # Unchecked (including the default value) is represented by equals=false.
-        filter_terms.append({"property": family_prop, "checkbox": {"equals": False}})
-    filter_payload = {"and": filter_terms}
-    payload = {"filter": filter_payload, "sorts": [{"timestamp": "created_time", "direction": "ascending"}], "page_size": 100}
+        checks.append({"property": family_prop, "checkbox": {"equals": False}})
+    filter_payload = {"or": [{"and": [*checks, *clause["and"]]} for clause in date_filter["or"]]}
+    payload = {"filter": filter_payload, "page_size": 100}
 
     try:
         pages: list[dict[str, Any]] = []
         cursor = None
+        cursors = set()
         while True:
             body = dict(payload)
             if cursor:
@@ -197,17 +182,28 @@ def aggregate_expense_f_for_dates(target_dates: list[str]) -> dict[str, ExpenseF
             if not data.get("has_more"):
                 break
             cursor = data.get("next_cursor")
+            if not cursor or cursor in cursors:
+                raise ValueError("invalid_pagination")
+            cursors.add(cursor)
 
         grouped = {d: {"currency_totals": {}, "merchants": [], "times": [], "count": 0} for d in target_set}
+        seen = set()
         for page in pages:
+            page_id = page.get("id")
+            if page_id in seen or page.get("archived") or page.get("in_trash"):
+                continue
+            if page_id:
+                seen.add(page_id)
             props = page.get("properties", {})
-            created_time = str(page.get("created_time") or "")
-            day_key = _resolve_target_date(created_time)
-            if query_time_source == "expense_date":
-                day_key = _parse_date_prop(props.get(names["date"])) or day_key
-            elif query_time_source == "received_at":
-                day_key = _parse_date_prop(props.get(names["received_at"]), as_jst_date=True) or day_key
-            if not day_key or day_key not in grouped:
+            if not (props.get(names["f"]) or {}).get("checkbox", False):
+                continue
+            if (props.get(family_prop) or {}).get("checkbox", False):
+                continue
+            attribution = resolve_expense_date(page, hour, date_prop, received_prop)
+            if attribution is None:
+                continue
+            day_key, instant, date_only, _ = attribution
+            if day_key not in grouped:
                 continue
             amount = _parse_number(props.get(names["amount"])) or 0.0
             currency = _parse_rich_text(props.get(names["currency"])) if names.get("currency") else None
@@ -216,7 +212,8 @@ def aggregate_expense_f_for_dates(target_dates: list[str]) -> dict[str, ExpenseF
             currency_totals = grouped[day_key]["currency_totals"]
             currency_totals[currency] = float(currency_totals.get(currency, 0.0)) + amount
             grouped[day_key]["merchants"].append(_parse_rich_text(props.get(names["merchant"])) or "Unknown")
-            grouped[day_key]["times"].append(created_time)
+            if not date_only:
+                grouped[day_key]["times"].append(instant.isoformat())
 
         result: dict[str, ExpenseFAggregate] = {}
         for target_date in target_dates:
@@ -242,7 +239,7 @@ def aggregate_expense_f_for_dates(target_dates: list[str]) -> dict[str, ExpenseF
                 data_status=status,
                 debug_summary={
                     "resolved_props": {k: {"resolved_name": v[0], **v[1]} for k, v in resolved_props.items()},
-                    "created_time_source": query_time_source,
+                    "date_source_precedence": ["Date", "Received At", "created_time"],
                     "date_window_start": start_day.strftime("%Y-%m-%dT%H:%M:%S%z"),
                     "date_window_end": end_day.strftime("%Y-%m-%dT%H:%M:%S%z"),
                     "filter_strategy": filter_strategy,
@@ -294,30 +291,3 @@ def _parse_number(prop: dict[str, Any] | None) -> Optional[float]:
         n = prop.get("number")
         return float(n) if n is not None else None
     return None
-
-
-def _parse_date_prop(prop: dict[str, Any] | None, *, as_jst_date: bool = False) -> Optional[str]:
-    if not prop or prop.get("type") != "date":
-        return None
-    date_obj = prop.get("date") or {}
-    raw = str(date_obj.get("start") or "").strip()
-    if not raw:
-        return None
-    if not as_jst_date or "T" not in raw:
-        return raw[:10]
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=JST)
-        return parsed.astimezone(JST).strftime("%Y-%m-%d")
-    except ValueError:
-        return raw[:10]
-
-
-def _resolve_target_date(created_time: str) -> Optional[str]:
-    if not created_time:
-        return None
-    try:
-        return datetime.fromisoformat(created_time.replace("Z", "+00:00")).astimezone(JST).strftime("%Y-%m-%d")
-    except ValueError:
-        return created_time[:10]
