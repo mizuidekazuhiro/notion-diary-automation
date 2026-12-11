@@ -4,7 +4,7 @@ import pytest
 
 from scripts.expense_date import resolve_expense_date
 from scripts.expense_f_aggregator import aggregate_expense_f_for_dates
-from scripts.reconcile_expenses import changes_for_day, expected_expenses
+from scripts.reconcile_expenses import changes_for_day, daily_candidates, expected_expenses
 
 
 def expense(date=None, received=None, *, created="2026-12-11T03:48:00Z", id="a", amount=21000, f=True, family=False):
@@ -84,3 +84,12 @@ def test_rebuild_move_edit_delete_and_idempotence():
     stale["properties"]["total"]["number"] = 250
     assert changes_for_day("2026-12-10", expected["2026-12-10"], stale, ["b"], "total") is None
     assert changes_for_day("2026-12-10", {}, stale, ["b"], "total")["after_total"] == 0
+
+
+def test_reconciliation_does_not_assign_one_page_to_two_days():
+    page = {"properties": {
+        "Date": {"date": {"start": "2026-02-22"}},
+        "Target Date": {"date": {"start": "2026-02-22"}},
+        "Name": {"title": [{"plain_text": "Daily Log｜2022-02-22"}]},
+    }}
+    assert daily_candidates([page], "Name") == {"2026-02-22": [page]}

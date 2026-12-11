@@ -39,8 +39,11 @@ def daily_candidates(pages, title_name):
     for page in pages:
         date = property_day(page, "Date")
         target = property_day(page, "Target Date")
-        title_date = TITLE.fullmatch(rich_text(page["properties"].get(title_name), "title"))
-        for day in {date, target, title_date[1] if title_date else None} - {None}:
+        title_match = TITLE.fullmatch(rich_text(page["properties"].get(title_name), "title"))
+        title_date = title_match[1] if title_match else None
+        # Match the Worker's resolver. A stale title must not make one page own two days.
+        day = target if target and target == title_date else date or target or title_date
+        if day:
             result[day].append(page)
     return result
 

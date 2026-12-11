@@ -13,7 +13,14 @@ export function isPropertyEmpty(prop:any){if(!prop)return true; if(Array.isArray
 function hasText(page:NotionPage,k:string){return richText(page.properties?.[k]).some((x:any)=>(x?.plain_text??"").trim());}
 function hasFiles(page:NotionPage,k:string){const f=page.properties?.[k]?.files;return Array.isArray(f)&&f.length>0;}
 function hasSelect(page:NotionPage,k:string){return !!page.properties?.[k]?.select?.name;}
-export function isPageMatchedByDateOrTitle(page:NotionPage,targetDate:string){return getDate(page,"Date")===targetDate||getDate(page,"Target Date")===targetDate||extractDailyLogDateFromTitle(getTitleFromPage(page))===targetDate;}
+export function isPageMatchedByDateOrTitle(page: NotionPage, targetDate: string) {
+  const explicitDate = getDate(page, "Date");
+  const target = getDate(page, "Target Date");
+  const titleDate = extractDailyLogDateFromTitle(getTitleFromPage(page));
+  // A dated page can belong to only one day, even when its title is stale.
+  const day = target && target === titleDate ? target : explicitDate ?? target ?? titleDate;
+  return day === targetDate;
+}
 export function chooseCanonicalDailyLogPage(pages:NotionPage[],targetDate:string){if(!pages.length)return null;return [...pages].sort((a,b)=>{const sa=[getDate(a,"Date")===targetDate&&getDate(a,"Target Date")===targetDate?1:0,["Diary","Today advice","Weather","Mail ID"].some(k=>hasText(a,k))?1:0,(hasText(a,"Location summary (GPT)")||hasFiles(a,"Meal Photos")||hasSelect(a,"Mood")||hasText(a,"Notes"))?1:0];const sb=[getDate(b,"Date")===targetDate&&getDate(b,"Target Date")===targetDate?1:0,["Diary","Today advice","Weather","Mail ID"].some(k=>hasText(b,k))?1:0,(hasText(b,"Location summary (GPT)")||hasFiles(b,"Meal Photos")||hasSelect(b,"Mood")||hasText(b,"Notes"))?1:0];for(let i=0;i<3;i++){if(sa[i]!==sb[i])return sb[i]-sa[i];}const ae=new Date(a.last_edited_time??0).getTime(),be=new Date(b.last_edited_time??0).getTime();if(ae!==be)return be-ae;return new Date(a.created_time??0).getTime()-new Date(b.created_time??0).getTime();})[0];}
 function normalizeDropbox(url:string){if(!/dropbox\.com/i.test(url)) return url; const u=new URL(url);u.searchParams.delete("dl");u.searchParams.delete("raw");u.searchParams.set("raw","1");return u.toString();}
 function extract(entry:any):string|null{if(typeof entry==="string"){if(entry.startsWith("file://")){try{const dec=decodeURIComponent(entry.slice(7));const obj=JSON.parse(dec);return extract(obj);}catch{return null;}}if(/^https?:\/\//.test(entry)) return normalizeDropbox(entry);return null;}if(!entry||typeof entry!=="object")return null;return extract(entry?.external?.url)||extract(entry?.file?.url)||extract(entry?.source)||extract(entry?.url)||extract(entry?.source_url)||null;}
