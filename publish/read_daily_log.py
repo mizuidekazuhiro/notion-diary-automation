@@ -383,6 +383,7 @@ class DailyLogSummary:
     data_status_json: Optional[str] = None
     location_evidence_json: Optional[str] = None
     diary_evidence_json: Optional[str] = None
+    meal_pfc_managed: bool = False
 
 
 def read_daily_log(
@@ -481,6 +482,7 @@ def parse_daily_log_payload(payload: Mapping[str, Any], *, target_date: str) -> 
         source=_safe_text(payload.get("source")),
         diary=_safe_text(payload.get("diary")),
         meal_summary=_safe_text(payload.get("meal_summary")),
+        meal_pfc_managed=payload.get("meal_pfc_managed") is True,
         meal_photos=meal_photos,
         meal_photo_source_extraction_failed_count=meal_photo_source_extraction_failed_count,
         place=_safe_text(payload.get("place")),

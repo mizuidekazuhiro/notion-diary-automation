@@ -8,6 +8,7 @@ export const ROUTES = {
   DAILY_LOG_CONFIRM_UPSERT: "/confirm/daily_log/upsert",
   DAILY_LOG_EXECUTE_UPSERT: "/execute/api/daily_log/upsert",
   DAILY_LOG_INGEST_HEALTH: "/execute/api/daily_log/ingest_health",
+  DAILY_LOG_SYNC_MEAL_PFC: "/execute/api/daily_log/sync_meal_pfc",
   DAILY_LOG_INGEST_PHOTOS: "/execute/api/daily_log/ingest_photos",
   DAILY_LOG_INGEST_DAILY_LOG: "/execute/api/daily_log/ingest_daily_log",
   DAILY_LOG_INGEST_EXPENSES: "/execute/api/daily_log/ingest_expenses",

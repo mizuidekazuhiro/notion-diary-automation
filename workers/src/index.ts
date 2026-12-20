@@ -50,6 +50,7 @@ import {
   queryDatabaseAll,
 } from "./infrastructure/notion/client";
 import { formatMealSummary } from "./domain/meal_summary";
+import { type MealSyncEnv, isMealManaged, syncMealPfc } from "./application/meal_sync";
 import { validateWorkoutSummary } from "./domain/workout_summary";
 import { mergeIngestSourceStatus } from "./domain/source_status";
 import {
@@ -83,7 +84,7 @@ import {
   handleStudySession,
 } from "./application/study_session";
 
-interface Env {
+interface Env extends MealSyncEnv {
   APP_VERSION?: string;
   NOTION_TOKEN: string;
   INBOX_DB_ID: string;
@@ -1709,6 +1710,7 @@ function hasNonEmptyValue(value: unknown): boolean {
 }
 
 function buildHealthNutritionPatchProperties(params: {
+  mealManaged?: boolean;
   dailyLogProperties: Record<string, any>;
   propertyNames: DailyLogHealthPropertyNames;
   protein: number | null;
@@ -1719,13 +1721,16 @@ function buildHealthNutritionPatchProperties(params: {
 }): { properties: Record<string, any>; preservedEmptyFields: string[] } {
   const properties: Record<string, any> = {};
   const preservedEmptyFields: string[] = [];
-  const numberFields: Array<[string, number | null]> = [
-    [params.propertyNames.protein, params.protein],
-    [params.propertyNames.fat, params.fat],
-    [params.propertyNames.carb, params.carb],
-    [params.propertyNames.kcal, params.kcal],
-    [params.propertyNames.weight, params.weight],
-  ];
+  const numberFields: Array<[string, number | null]> = [];
+  if (!params.mealManaged) {
+    numberFields.push(
+      [params.propertyNames.protein, params.protein],
+      [params.propertyNames.fat, params.fat],
+      [params.propertyNames.carb, params.carb],
+      [params.propertyNames.kcal, params.kcal],
+    );
+  }
+  numberFields.push([params.propertyNames.weight, params.weight]);
 
   for (const [propertyName, value] of numberFields) {
     if (!hasNonEmptyValue(value)) {
@@ -1750,7 +1755,7 @@ function buildHealthNutritionPatchProperties(params: {
     params.kcal,
     params.weight,
   ].some(hasNonEmptyValue);
-  if (hasMealSummaryInput) {
+  if (!params.mealManaged && hasMealSummaryInput) {
     const mealSummaryPropertyName = canUseProperty(
       params.dailyLogProperties,
       "Meal summary",
@@ -2525,6 +2530,7 @@ async function handleDailyLogHealthIngest(
   const existingPage = resolvedDailyLog.canonicalPage;
   const updateProperties: Record<string, any> = {};
   const nutritionPatch = buildHealthNutritionPatchProperties({
+    mealManaged: isMealManaged(env, targetDate),
     dailyLogProperties,
     propertyNames: dailyLogHealthPropertyNames,
     protein,
@@ -4998,8 +5004,15 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
     getStringFromProperty(properties[getTodayAdviceGeneratedAtPropertyName(env)]) ||
     null;
   const mealSummary = getPlainTextFromRichText(properties["Meal summary"]) || null;
-  const mealPhotosRaw = normalizeFilesFromProperty(properties["Meal Photos"]);
-  const mealPhotos = getFileUrlsFromProperty(properties["Meal Photos"]);
+  const mealManaged = isMealManaged(env, targetDate);
+  // Signed Notion upload URLs rotate and would otherwise enter mail snapshots.
+  // Return an authenticated page link without changing the stored attachment.
+  const mealPhotosRaw = normalizeFilesFromProperty(properties["Meal Photos"]).map((file) =>
+    mealManaged && file.type === "file"
+      ? { type: "external", name: "Meal Photos", external: { url: buildNotionPageUrl(page.id) } }
+      : file,
+  );
+  const mealPhotos = getFileUrlsFromProperty({ files: mealPhotosRaw });
   const activitySummary = getPlainTextFromRichText(properties["Activity Summary"]) || null;
   const dailyLogExpensesPropertyNames = getDailyLogExpensesPropertyNames(env);
   const expensesTotalRaw =
@@ -5134,6 +5147,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
       data_status_json: getPlainTextFromRichText(properties["Data Status JSON"]) || null,
       location_evidence_json: getPlainTextFromRichText(properties["Location Evidence JSON"]) || null,
       meal_summary: mealSummary,
+      meal_pfc_managed: mealManaged,
       "Meal Photos": mealPhotosRaw,
       meal_photos: mealPhotos,
       place,
@@ -5512,6 +5526,7 @@ export default {
             : Promise.resolve(methodNotAllowed("use GET /confirm/daily_log/upsert")),
         [ROUTES.DAILY_LOG_EXECUTE_UPSERT]: () => handleDailyLogExecute(request, env),
         [ROUTES.DAILY_LOG_INGEST_HEALTH]: () => handleDailyLogHealthIngest(request, env),
+        [ROUTES.DAILY_LOG_SYNC_MEAL_PFC]: () => syncMealPfc(request, env),
         [ROUTES.DAILY_LOG_INGEST_PHOTOS]: () => handleDailyLogPhotosIngest(request, env),
         [ROUTES.DAILY_LOG_INGEST_DAILY_LOG]: () => handleDailyLogIngest(request, env),
         [ROUTES.DAILY_LOG_INGEST_EXPENSES]: () => handleDailyLogExpensesIngest(request, env),
