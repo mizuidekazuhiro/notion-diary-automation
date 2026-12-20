@@ -177,6 +177,22 @@ try {
     `${targetDate}T07:53:00+09:00`);
   assert.equal(expenses.items.find((item: { title: string }) => item.title === "店2").received_at,
     `${targetDate}T08:05:00+09:00`);
+  const photoPage = { ...dateMatch, properties: {
+    ...dateMatch.properties, "Meal Photos": { files: [
+      { type: "file", name: "private-name", file: { url: "https://example.test/image?temporary=1" } },
+      { type: "external", name: "external", external: { url: "https://example.test/photo.jpg" } },
+    ] },
+  } };
+  globalThis.fetch = async (url) => String(url).endsWith("/query")
+    ? Response.json({ results: [photoPage], has_more: false }) : Response.json({ properties: schema });
+  env.PFC_MODE = "LIVE";
+  env.PFC_CUTOVER_DATE = targetDate;
+  const live = await (await readDailyLog()).json() as any;
+  assert.equal(live.meal_pfc_managed, true);
+  assert.deepEqual(live.meal_photos, [
+    "https://www.notion.so/" + dateMatch.id.replaceAll("-", ""), "https://example.test/photo.jpg",
+  ]);
+  assert.doesNotMatch(JSON.stringify(live), /private-name|temporary=1/);
 } finally {
   globalThis.fetch = originalFetch;
 }

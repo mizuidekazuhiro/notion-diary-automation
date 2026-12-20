@@ -397,6 +397,12 @@ def run_publish(config: Config, target_date: str, run_id: str) -> None:
     )
     if not target_date_matches:
         raise RuntimeError(f"Phase04 fail: target_date mismatch expected={target_date} actual={summary.target_date}")
+    # A later meal correction changes the input hash. Never turn that into a second delivery.
+    if getattr(summary, "meal_pfc_managed", False) and (
+        summary_mail_input_hash or getattr(summary, "mail_sent_at", None)
+    ):
+        logging.info("mail_send_skipped target_date=%s skip_reason=meal_pfc_already_sent", target_date)
+        return
     if not summary_today_advice:
         raise RuntimeError("Phase04 fail: Today advice is empty.")
     if not summary_diary:
