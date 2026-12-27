@@ -118,7 +118,17 @@ class Notion:
         return sorted({item["id"] for item in prop.get("relation", [])})
 
 
-def expected_expenses(pages, hour, date_prop, received_prop, amount_prop):
+def expense_number(value):
+    import math
+    return type(value) is int or type(value) is float and math.isfinite(value)
+
+
+def held_expense_day(expected, relation, missing_ids):
+    return (any(value is None for value in expected.values())
+            or any(key.replace("-", "").lower() in missing_ids for key in relation))
+
+
+def expected_expenses(pages, hour, date_prop, received_prop, amount_prop, missing_ids=None):
     days = defaultdict(dict)
     attribution = {}
     for page in pages:
@@ -126,11 +136,20 @@ def expected_expenses(pages, hour, date_prop, received_prop, amount_prop):
         if page.get("archived") or page.get("in_trash") or (props.get("FamilyCard") or {}).get("checkbox"):
             continue
         resolved = resolve_expense_date(page, hour, date_prop, received_prop)
+        field = props.get(amount_prop)
+        if resolved and field and not isinstance(field, dict):
+            raise ValueError("invalid_expense_amount")
+        amount = field.get("number") if isinstance(field, dict) else None
+        if not expense_number(amount):
+            if resolved and amount and not isinstance(amount, (int, float)):
+                raise ValueError("invalid_expense_amount")
+            amount = None
+            if missing_ids is not None:
+                missing_ids.add(page["id"].replace("-", "").lower())
         if not resolved:
             continue
         day, _, _, source = resolved
         created = resolve_expense_date({"created_time": page["created_time"]}, hour, None, None, log_fallback=False)
-        amount = (props.get(amount_prop) or {}).get("number") or 0
         days[day][page["id"]] = amount
         attribution[page["id"]] = {
             "date": day, "created_date": created[0] if created else None, "source": source, "amount": amount,
@@ -209,7 +228,8 @@ def main():
         title, "Date", "Target Date", total_prop, relation_prop, "Diary", "Today advice", "Weather",
         "Mail ID", "Location summary (GPT)", "Meal Photos", "Mood", "Notes",
     ))
-    expected, attribution = expected_expenses(expenses, day_start_hour(), date_prop, received_prop, amount_prop)
+    missing_ids, held_days = set(), set()
+    expected, attribution = expected_expenses(expenses, day_start_hour(), date_prop, received_prop, amount_prop, missing_ids)
     candidates = daily_candidates(daily, title)
     changes, misattributed, recorded = [], set(), {}
     for day in sorted(expected.keys() | candidates.keys()):
@@ -218,6 +238,9 @@ def main():
         recorded[day] = {"total": (page["properties"].get(total_prop) or {}).get("number") if page else None,
                          "ids": relation}
         misattributed.update(page_id for page_id in relation if page_id in attribution and attribution[page_id]["date"] != day)
+        if held_expense_day(expected.get(day, {}), relation, missing_ids):
+            held_days.add(day)
+            continue
         change = changes_for_day(day, expected.get(day, {}), page, relation, total_prop)
         if change:
             changes.append(change)
@@ -225,6 +248,7 @@ def main():
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     summary = {
         "expenses": len(expenses), "daily_pages": len(daily), "days_to_rebuild": len(changes),
+        "held_missing_amount_days": len(held_days),
         "date_differs_from_created": sum(row["date"] != row["created_date"] for row in attribution.values()),
         "actually_linked_to_wrong_day": len(misattributed),
         "duplicate_daily_dates": sum(len(pages) > 1 for pages in candidates.values()),
@@ -237,7 +261,7 @@ def main():
         aggregates = aggregate_expense_f_for_dates(dates)
         summary["verification"] = {"expense": probe, "days": [
             {"date": day, "relation_contains_expense": args.verify_page in recorded.get(day, {}).get("ids", []),
-             "recorded_total": recorded.get(day, {}).get("total"), "expected_total": sum(expected.get(day, {}).values()),
+             "recorded_total": recorded.get(day, {}).get("total"), "expected_total": None if day in held_days else sum(expected.get(day, {}).values()),
              "f_count": aggregates[day].count, "f_total_jpy": aggregates[day].total,
              "f_status": aggregates[day].data_status}
             for day in dates
@@ -247,13 +271,19 @@ def main():
     if changes:
         save(state / f"{stamp}-expense-reconcile-before.json", {"summary": summary, "changes": changes})
     if not args.apply:
+        if held_days:
+            raise SystemExit(1)
         return
     outcomes = []
     result_path = state / f"{stamp}-expense-reconcile-after.json"
-    ordered = sorted(changes, key=lambda change: (change["date"] not in priority, change["date"]))
+    # Keep holds in order so skipping a write cannot extend the failure budget.
+    plan = changes + [{"date": day} for day in held_days]
+    ordered = sorted(plan, key=lambda change: (change["date"] not in priority, change["date"]))
     consecutive_failures = 0
     for change in ordered:
         try:
+            if change["date"] in held_days:
+                raise RuntimeError("expense_amount_unknown")
             result = worker_rebuild(change["date"])
             outcomes.append({"date": change["date"], "total": result["expenses_total"],
                              "relation": result["expenses_page_ids"], "status": "rebuilt"})

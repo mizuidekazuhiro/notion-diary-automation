@@ -93,3 +93,17 @@ def test_reconciliation_does_not_assign_one_page_to_two_days():
         "Name": {"title": [{"plain_text": "Daily Log｜2022-02-22"}]},
     }}
     assert daily_candidates([page], "Name") == {"2026-02-22": [page]}
+
+
+def test_missing_amount_holds_both_sides_of_move():
+    from scripts.reconcile_expenses import held_expense_day
+
+    missing = set()
+    moved = expense("2032-03-01", id="ab-cd", amount=None)
+    zero = expense("2032-03-02", id="other", amount=0)
+    expected, _ = expected_expenses([moved, zero], 5, "Date", "Received At", "Amount", missing)
+    assert expected["2032-03-01"]["ab-cd"] is None
+    assert held_expense_day(expected["2032-03-01"], [], missing)
+    assert held_expense_day({}, ["ABCD"], missing)
+    assert not held_expense_day(expected["2032-03-02"], [], missing)
+    assert not held_expense_day({}, [], missing)
