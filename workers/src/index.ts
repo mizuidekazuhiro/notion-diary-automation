@@ -1,3 +1,4 @@
+import { shouldWriteDiaryWeather } from "./domain/diary_weather_update";
 import { expenseDateFilter, expenseDayStartHour, resolveExpenseDate, shiftExpenseDay } from "./domain/expense_date";
 import {
   type NotionPropertyType,
@@ -4034,10 +4035,10 @@ async function handleDailyLogGenerateDiary(
       `weather_property_type=${weatherPropertyType} ` +
       `weather_summary_property_type=${weatherSummaryPropertyType}`,
   );
-  if (weatherSummaryPropertyType === "rich_text") {
+  const weatherSummarySaved = shouldWriteDiaryWeather(weatherSummaryPropertyType, weatherSummaryTextResolved);
+  if (weatherSummarySaved) {
     updateProperties[weatherSummaryPropertyName] = createRichTextProperty(weatherSummaryTextResolved);
   }
-  let weatherSummarySaved = weatherSummaryPropertyType === "rich_text";
   let weatherSelectSaved = false;
   let weatherSelectSkipReason = "";
   if (weatherPropertyType === "select") {
@@ -4256,7 +4257,6 @@ async function handleDailyLogGenerateDiary(
       if (!retryResponse.ok) {
         return notionErrorResponse(retryResponse, "handleDailyLogGenerateDiary.update_weather_summary_retry");
       }
-      weatherSummarySaved = weatherSummaryPropertyType === "rich_text";
       console.log(
         `[generate_diary] weather_summary_saved=${weatherSummarySaved} weather_select_saved=${weatherSelectSaved} ` +
           `weather_select_skip_reason=${weatherSelectSkipReason}`,
