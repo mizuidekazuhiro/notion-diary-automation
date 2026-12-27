@@ -3602,12 +3602,15 @@ async function handleDailyLogExpensesIngest(
   console.info("expense_aggregation", { targetDate, fetched: expensePages.length, matched: filteredExpensePages.length });
 
   const pageIds = filteredExpensePages.map((page) => page.id).filter(Boolean);
-  const total = filteredExpensePages.reduce((acc, page) => {
-    const amount = getNumberFromProperty(
-      page.properties?.[expensesPropertyNames.amount],
-    );
-    return acc + (amount ?? 0);
-  }, 0);
+  let total = 0;
+  for (const page of filteredExpensePages) {
+    const amount = getNumberFromProperty(page.properties?.[expensesPropertyNames.amount]);
+    if (amount === null || !Number.isFinite(amount) || !Number.isFinite(total + amount)) {
+      return new Response(JSON.stringify({ ok: false, updated: false, reason: "expense_amount_unknown" }),
+        { status: 409, headers: jsonHeaders });
+    }
+    total += amount;
+  }
 
   const dailyLogProperties = await getDatabaseProperties(env, env.DAILY_LOG_DB_ID);
   const updateProperties: Record<string, any> = {};
@@ -3641,19 +3644,9 @@ async function handleDailyLogExpensesIngest(
     );
   }
 
-  if (!Object.keys(updateProperties).length) {
-    return new Response(
-      JSON.stringify({
-        ok: true,
-        target_date: targetDate,
-        found: true,
-        updated: false,
-        reason: "no updatable properties",
-        expenses_count: pageIds.length,
-        expenses_total: total,
-      }),
-      { headers: jsonHeaders },
-    );
+  if (Object.keys(updateProperties).length !== 2) {
+    return new Response(JSON.stringify({ ok: false, updated: false, reason: "expense_fields_unavailable" }),
+      { status: 409, headers: jsonHeaders });
   }
 
   const resolvedDailyLog = await resolveDailyLogPageForDate(env, targetDate);
