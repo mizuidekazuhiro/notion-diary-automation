@@ -195,11 +195,24 @@ def worker_rebuild(day):
 
 
 def main():
+    if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") != "true":
+        return _reconcile(None)
+    from scripts.expense_checkpoint import Batch
+    batch = Batch()
+    try:
+        return _reconcile(batch)
+    finally:
+        batch.close()
+
+
+def _reconcile(batch):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--verify-page")
     args = parser.parse_args()
+    if batch is not None:
+        batch.start(args.apply)
     state = args.state_dir.resolve(strict=True)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
@@ -284,7 +297,7 @@ def main():
         try:
             if change["date"] in held_days:
                 raise RuntimeError("expense_amount_unknown")
-            result = worker_rebuild(change["date"])
+            result = worker_rebuild(change["date"]) if batch is None else batch.submit(change, worker_rebuild)
             outcomes.append({"date": change["date"], "total": result["expenses_total"],
                              "relation": result["expenses_page_ids"], "status": "rebuilt"})
             consecutive_failures = 0
