@@ -4,6 +4,7 @@ from scripts import notion_readonly_canary as canary
 
 
 def test_canary_is_read_only_and_uses_supported_expense_filter(monkeypatch) -> None:
+    monkeypatch.delenv("EXPENSE_AMOUNT_PROP", raising=False)
     calls: list[tuple[str, str, dict | None]] = []
 
     def fake_request(method: str, url: str, *, token: str, payload: dict | None = None) -> dict:
@@ -42,6 +43,7 @@ def test_canary_is_read_only_and_uses_supported_expense_filter(monkeypatch) -> N
         "and": [
             {"property": "F", "checkbox": {"equals": True}},
             {"property": "FamilyCard", "checkbox": {"equals": False}},
+            {"property": "Amount", "number": {"is_not_empty": True}},
         ]
     }
     assert all(result.status == "ok" for result in results)

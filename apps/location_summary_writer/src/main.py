@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 from scripts.ai_models import model_for
-from scripts.expense_date import day_start_hour, expense_date_filter, resolve_expense_date
+from scripts.expense_date import day_start_hour, expense_date_filter, is_income, resolve_expense_date
 from scripts.openai_chat_utils import chat_completion
 
 NOTION_VERSION = "2022-06-28"
@@ -562,6 +562,8 @@ def parse_expenses(
     items: list[ExpenseEvent] = []
     for page in pages:
         props = page.get("properties", {})
+        if is_income(props):
+            continue
         family_card_prop = props.get(cfg.expense_family_card_prop, {})
         if family_card_prop.get("type") == "checkbox" and family_card_prop.get("checkbox") is True:
             continue
@@ -881,8 +883,9 @@ def collect_location_payload(notion: NotionClient, cfg: Config, window_start: da
             cfg.expense_date_prop, cfg.expense_received_at_prop,
         )
         family_card_filter = {"property": cfg.expense_family_card_prop, "checkbox": {"equals": False}}
+        amount_filter = {"property": cfg.expense_amount_prop, "number": {"is_not_empty": True}}
         expense_query = {
-            "filter": {"or": [{"and": [family_card_filter, *clause["and"]]} for clause in date_filter["or"]]},
+            "filter": {"or": [{"and": [family_card_filter, amount_filter, *clause["and"]]} for clause in date_filter["or"]]},
             "page_size": 100,
         }
         expense_pages = notion.query_database(cfg.expenses_db_id, expense_query)

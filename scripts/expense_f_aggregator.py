@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import requests
 
-from scripts.expense_date import JST, day_start_hour, expense_date_filter, resolve_expense_date
+from scripts.expense_date import JST, day_start_hour, expense_date_filter, is_income, resolve_expense_date
 
 NOTION_VERSION = "2022-06-28"
 
@@ -186,6 +186,7 @@ def aggregate_expense_f_for_dates(target_dates: list[str]) -> dict[str, ExpenseF
                 raise ValueError("invalid_pagination")
             cursors.add(cursor)
 
+        pages = [page for page in pages if not is_income(page.get("properties", {}))]
         grouped = {d: {"currency_totals": {}, "merchants": [], "times": [], "count": 0} for d in target_set}
         seen = set()
         for page in pages:

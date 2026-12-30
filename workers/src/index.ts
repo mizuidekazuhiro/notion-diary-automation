@@ -500,6 +500,11 @@ function normalizeMoodInput(rawMood: string): (typeof MOOD_OPTIONS)[number] | un
   return undefined;
 }
 
+function isIncome(page: Record<string, any>): boolean {
+  const income = getNumberFromProperty(page.properties?.Income);
+  return income !== null && Number.isFinite(income) && income > 0;
+}
+
 function isFamilyCardExpense(page: Record<string, any>): boolean {
   const familyCardProperty = page.properties?.FamilyCard;
   return (
@@ -3594,6 +3599,9 @@ async function handleDailyLogExpensesIngest(
     if (!page.id || seen.has(page.id) || page.archived || page.in_trash || isFamilyCardExpense(page)) {
       return false;
     }
+    if (isIncome(page)) {
+      return false;
+    }
     const attribution = resolveExpenseDate(page, hour, expensesPropertyNames.date, expensesPropertyNames.receivedAt);
     if (attribution?.day !== targetDate) return false;
     seen.add(page.id);
@@ -5045,6 +5053,7 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
     properties[dailyLogExpensesPropertyNames.relation],
   );
   const expensesPropertyNames = getExpensesPropertyNames(env);
+  let incomeCount = 0;
   const expenseEntries = (
     await Promise.all(
       expensesRelationIds.map(async (pageId) => {
@@ -5057,6 +5066,10 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
           return null;
         }
         const expensePage = await response.json();
+        if (isIncome(expensePage)) {
+          incomeCount++;
+          return null;
+        }
         const expenseProperties = expensePage.properties ?? {};
         const amount =
           getNumberFromProperty(expenseProperties[expensesPropertyNames.amount]) ?? 0;
@@ -5086,7 +5099,8 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
     (entry) => entry !== null,
   );
 
-  const expensesCount = expensesRelationIds.length;
+  // Preserve the count for unreadable relations, excluding confirmed income.
+  const expensesCount = expensesRelationIds.length - incomeCount;
   const calculatedTotal = expenseEntries.reduce((acc, entry) => acc + entry.amount, 0);
   const resolvedExpensesTotal =
     typeof expensesTotalRaw === "number" ? expensesTotalRaw : calculatedTotal;

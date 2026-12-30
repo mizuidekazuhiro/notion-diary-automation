@@ -17,7 +17,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import requests
 
-from scripts.expense_date import day_start_hour, resolve_expense_date
+from scripts.expense_date import day_start_hour, is_income, resolve_expense_date
 from scripts.expense_f_aggregator import aggregate_expense_f_for_dates
 
 API = "https://api.notion.com/v1"
@@ -135,6 +135,8 @@ def expected_expenses(pages, hour, date_prop, received_prop, amount_prop, missin
         props = page["properties"]
         if page.get("archived") or page.get("in_trash") or (props.get("FamilyCard") or {}).get("checkbox"):
             continue
+        if is_income(props):
+            continue
         resolved = resolve_expense_date(page, hour, date_prop, received_prop)
         field = props.get(amount_prop)
         if resolved and field and not isinstance(field, dict):
@@ -235,8 +237,11 @@ def _reconcile(batch):
         if any((schema.get(k) or {}).get("type") != v for k, v in required.items()):
             raise RuntimeError("expense_reconcile_schema_mismatch")
     title = next(k for k, v in diary_schema.items() if v["type"] == "title")
-    expenses = notion.database(expenses_db, expense_schema, (date_prop, received_prop, amount_prop, "FamilyCard", "F", "Currency"))
+    expenses = notion.database(expenses_db, expense_schema, (
+        date_prop, received_prop, amount_prop, "Income", "FamilyCard", "F", "Currency",
+    ))
     logging.info("expense_reconcile_expense_scan_complete rows=%s", len(expenses))
+    expense_count = sum(not is_income(page["properties"]) for page in expenses)
     daily = notion.database(diary_db, diary_schema, (
         title, "Date", "Target Date", total_prop, relation_prop, "Diary", "Today advice", "Weather",
         "Mail ID", "Location summary (GPT)", "Meal Photos", "Mood", "Notes",
@@ -260,7 +265,7 @@ def _reconcile(batch):
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     summary = {
-        "expenses": len(expenses), "daily_pages": len(daily), "days_to_rebuild": len(changes),
+        "expenses": expense_count, "daily_pages": len(daily), "days_to_rebuild": len(changes),
         "held_missing_amount_days": len(held_days),
         "date_differs_from_created": sum(row["date"] != row["created_date"] for row in attribution.values()),
         "actually_linked_to_wrong_day": len(misattributed),

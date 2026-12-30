@@ -1,5 +1,6 @@
 """Notion expense-date contract shared by diary and F aggregation."""
 import logging
+import math
 import os
 import re
 from datetime import date, datetime, time, timedelta
@@ -7,6 +8,12 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 JST = ZoneInfo("Asia/Tokyo")
 LOGGER = logging.getLogger(__name__)
+
+
+def is_income(properties):
+    """A positive Income identifies a non-expense even if F was checked."""
+    value = (properties.get("Income") or {}).get("number")
+    return type(value) in (int, float) and math.isfinite(value) and value > 0
 
 
 def day_start_hour() -> int:

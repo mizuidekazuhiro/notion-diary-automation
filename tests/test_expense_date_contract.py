@@ -55,16 +55,19 @@ def test_f_pagination_and_metadata_changes(monkeypatch):
     no_f = expense("2026-12-10", id="off", f=False)
     family = expense("2026-12-10", id="family", family=True)
     fallback = expense(None, "2026-12-11T01:30:00Z", id="fallback", amount=20)
+    income = expense("2026-12-10", id="salary", amount=None)
+    income["properties"]["Income"] = {"type": "number", "number": 9000}
     calls = []
     def post(*args, json, **kwargs):
         calls.append(json)
         if json.get("start_cursor"):
-            return Response({"results": [late, no_f, family, fallback], "has_more": False})
+            return Response({"results": [late, no_f, family, fallback, income], "has_more": False})
         return Response({"results": [late], "has_more": True, "next_cursor": "page-2"})
     monkeypatch.setattr(module.requests, "post", post)
     rows = aggregate_expense_f_for_dates(["2026-12-10", "2026-12-11"])
     assert rows["2026-12-10"].total == 21000
     assert rows["2026-12-10"].count == 1
+    assert rows["2026-12-10"].debug_summary["all_rows"] == 5
     assert datetime.fromisoformat(rows["2026-12-10"].first_time).hour == 18
     assert rows["2026-12-11"].total == 20
     assert calls[1]["start_cursor"] == "page-2"
@@ -107,3 +110,56 @@ def test_missing_amount_holds_both_sides_of_move():
     assert held_expense_day({}, ["ABCD"], missing)
     assert not held_expense_day(expected["2032-03-02"], [], missing)
     assert not held_expense_day({}, [], missing)
+
+
+def test_reconcile_ignores_income_even_with_stale_relation():
+    salary = expense("2026-12-31", id="salary", amount=None)
+    salary["properties"]["Income"] = {"type": "number", "number": 9000}
+    debit = expense("2026-12-31", id="direct", amount=200)
+    missing = set()
+    expected, attribution = expected_expenses([salary, debit], 5, "Date", "Received At", "Amount", missing)
+    assert not missing
+    assert expected == {"2026-12-31": {"direct": 200}}
+    assert set(attribution) == {"direct"}
+    result = changes_for_day("2026-12-31", expected["2026-12-31"], None, ["salary"], "total")
+    assert result["after_relation"] == ["direct"]
+    assert result["after_total"] == 200
+
+
+def test_reconcile_reads_income_property_before_comparing_daily_log(monkeypatch, tmp_path, capsys):
+    import json
+    import sys
+    from scripts import reconcile_expenses as module
+
+    for name, value in {"NOTION_TOKEN": "test", "EXPENSES_DB_ID": "expenses", "DAILY_LOG_DB_ID": "daily"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(sys, "argv", ["reconcile", "--state-dir", str(tmp_path)])
+    debit = expense("2026-12-31", id="bank", amount=400)
+    salary = expense("2026-12-31", id="salary", amount=None)
+    salary["properties"]["Income"] = {"type": "number", "number": 9000}
+    daily = expense("2026-12-31", id="daily")
+    daily["properties"].update({
+        "Expenses": {"relation": [{"id": "bank"}]}, "Expenses total": {"number": 400},
+    })
+
+    def read(self, method, path, **kwargs):
+        if method == "GET":
+            types = {"Date": "date", "Received At": "date", "Amount": "number", "Income": "number"}
+            if path.endswith("/daily"):
+                types = {"Name": "title", "Date": "date", "Expenses": "relation", "Expenses total": "number"}
+            return {"properties": {name: {"id": name, "type": typ} for name, typ in types.items()}}
+        if path.endswith("/expenses/query"):
+            assert ("filter_properties", "Income") in kwargs["params"]
+            if not kwargs["json"].get("start_cursor"):
+                return {"results": [debit], "has_more": True, "next_cursor": "next"}
+            return {"results": [salary], "has_more": False}
+        assert path.endswith("/daily/query")
+        return {"results": [daily], "has_more": False}
+
+    monkeypatch.setattr(module.Notion, "read", read)
+    monkeypatch.setattr(module, "worker_rebuild", lambda day: pytest.fail("unexpected write"))
+    module.main()
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["expenses"] == 1
+    assert summary["days_to_rebuild"] == 0
+    assert summary.get("held_missing_amount_days", 0) == 0

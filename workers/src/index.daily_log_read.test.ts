@@ -148,7 +148,7 @@ try {
     { page_size: 100, filter: lookupFilter, start_cursor: "second-page" },
   ]);
 
-  const expenseIds = ["expense-1", "expense-2", "expense-3", "expense-4"];
+  const expenseIds = ["expense-1", "expense-2", "expense-3", "expense-4", "income"];
   globalThis.fetch = async (url) => {
     const path = String(url);
     if (path.endsWith("/databases/read-contract")) return Response.json({ properties: schema });
@@ -162,7 +162,8 @@ try {
     assert.ok(index >= 0);
     return Response.json({ properties: {
       Merchant: richText(`店${index + 1}`),
-      Amount: { number: 100 * (index + 1) },
+      Amount: { number: index === 4 ? null : 100 * (index + 1) },
+      Income: { number: index === 4 ? 9000 : null },
       Date: { date: { start: index === 0 ? `${targetDate}T07:53:00+09:00` : targetDate } },
       "Received At": { date: { start: index === 1 ? `${targetDate}T08:05:00+09:00` : null } },
     } });
@@ -170,6 +171,8 @@ try {
   const expensesResponse = await readDailyLog();
   assert.equal(expensesResponse.status, 200);
   const { expenses } = await expensesResponse.json() as any;
+  assert.equal(expenses.count, 4);
+  assert.equal(expenses.total, 1000);
   assert.equal(expenses.top.length, 3);
   assert.equal(expenses.remaining, 1);
   assert.equal(expenses.items.length, 4);

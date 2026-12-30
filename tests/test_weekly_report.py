@@ -103,3 +103,11 @@ def test_invalid_send_hour_raises(monkeypatch) -> None:
         raise AssertionError("expected RuntimeError")
     except RuntimeError as exc:
         assert "0-23" in str(exc)
+
+
+def test_weekly_spending_uses_only_daily_spending_totals() -> None:
+    rows = [_row(f"2026-03-{day}", expenses_total=100, income=9000) for day in range(23, 29)]
+    rows[0].expenses_total = 0
+    result = _metrics(rows)
+    assert result["summary"]["支出合計"] == 500
+    assert result["summary"]["F発生日数"] == 0

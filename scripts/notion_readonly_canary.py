@@ -101,6 +101,7 @@ def run_canary(*, token: str, expenses_db_id: str, health_db_id: str, daily_log_
         "and": [
             {"property": "F", "checkbox": {"equals": True}},
             {"property": "FamilyCard", "checkbox": {"equals": False}},
+            {"property": os.getenv("EXPENSE_AMOUNT_PROP") or "Amount", "number": {"is_not_empty": True}},
         ]
     }
     expense_query = _request(
@@ -114,7 +115,7 @@ def run_canary(*, token: str, expenses_db_id: str, health_db_id: str, daily_log_
         CanaryResult(
             "expenses_f_query",
             "ok" if known_f_record_found else "no_data",
-            {"known_f_record_found": known_f_record_found, "filter_strategy": "f_equals_true_and_family_equals_false"},
+            {"known_f_record_found": known_f_record_found, "filter_strategy": "f_equals_true_and_family_equals_false_and_amount_present"},
         )
     )
 

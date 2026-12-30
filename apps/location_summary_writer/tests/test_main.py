@@ -227,6 +227,11 @@ class MainTests(unittest.TestCase):
                 }
             },
         ]
+        pages.append({"properties": {
+            **pages[0]["properties"],
+            "Amount": {"type": "number", "number": None},
+            "Income": {"type": "number", "number": 9000},
+        }})
         window_start = datetime.fromisoformat("2026-02-15T05:00:00+09:00")
         window_end = datetime.fromisoformat("2026-02-16T05:00:00+09:00")
         expenses = parse_expenses(pages, cfg, window_start, window_end)
