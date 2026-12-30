@@ -1,3 +1,4 @@
+import { projectDailyQuality } from "./domain/diary_quality_read";
 import { shouldWriteDiaryWeather } from "./domain/diary_weather_update";
 import { expenseDateFilter, expenseDayStartHour, resolveExpenseDate, shiftExpenseDay } from "./domain/expense_date";
 import {
@@ -4753,6 +4754,28 @@ function buildDuplicateInfo(resolved: { duplicatePages: any[]; mergedFields: str
   };
 }
 
+async function loadDailyQualityRange(env: Env, start: string, end: string) {
+  const healthNames = getHealthPropertyNames(env);
+  const expenseNames = getExpensesPropertyNames(env);
+  const hour = expenseDayStartHour(env.EXPENSES_DAY_START_HOUR ?? env.CANONICAL_DAY_BOUNDARY_HOUR);
+  const [health, income] = await Promise.allSettled([
+    env.HEALTH_DB_ID ? queryDatabaseAll(env, env.HEALTH_DB_ID, {and: [
+      {property:healthNames.date,date:{on_or_after:start}},
+      {property:healthNames.date,date:{on_or_before:end}},
+    ]}) : Promise.reject(new Error("HEALTH_UNCONFIGURED")),
+    env.EXPENSES_DB_ID ? (async () => {
+      const schema = await getDatabaseProperties(env, env.EXPENSES_DB_ID as string);
+      if (!hasPropertyType(schema, "Income", "number")) throw new Error("INCOME_SCHEMA_UNVERIFIED");
+      return queryDatabaseAll(env, env.EXPENSES_DB_ID as string,
+        expenseDateFilter(start,shiftExpenseDay(end,1),hour,expenseNames.date,expenseNames.receivedAt));
+    })() : Promise.reject(new Error("INCOME_UNCONFIGURED")),
+  ]);
+  return {health:health.status === "fulfilled" ? health.value : [], healthOK:health.status === "fulfilled",
+    income:income.status === "fulfilled" ? income.value : [], incomeOK:income.status === "fulfilled",
+    healthDate:healthNames.date,expenseDate:expenseNames.date,expenseReceived:expenseNames.receivedAt,
+    expenseHour:hour,resolveDate:resolveExpenseDate};
+}
+
 async function handleDailyLogRead(request: Request, env: Env): Promise<Response> {
   if (request.method !== "GET") {
     return methodNotAllowed();
@@ -5119,9 +5142,13 @@ async function handleDailyLogRead(request: Request, env: Env): Promise<Response>
   }));
   const expensesRemaining = Math.max(expensesCount - expensesTop.length, 0);
 
+  const qualityContext = await loadDailyQualityRange(env, targetDate, targetDate);
+  const quality = projectDailyQuality(targetDate, page, qualityContext, new Date().toISOString());
+
   return new Response(
     JSON.stringify({
       found: true,
+      daily_quality: quality,
       target_date: targetDate,
       date,
       target_date_value: targetDateValue,
@@ -5267,6 +5294,9 @@ async function handleDailyLogHistory(request: Request, env: Env): Promise<Respon
   const healthNames = getDailyLogHealthPropertyNames(env);
   const expenseNames = getDailyLogExpensesPropertyNames(env);
 
+  const qualityContext = await loadDailyQualityRange(env, resolvedStart, end);
+  const qualityObservedAt = new Date().toISOString();
+
   const items = pages
     .map((page: any) => {
       const p = page.properties ?? {};
@@ -5276,6 +5306,7 @@ async function handleDailyLogHistory(request: Request, env: Env): Promise<Respon
       const doneRelationIds = getRelationIdsFromProperty(p["Done Tasks"]);
       const dropRelationIds = getRelationIdsFromProperty(p["Drop Tasks"]);
       return {
+        daily_quality: projectDailyQuality(targetDate, page, qualityContext, qualityObservedAt),
         target_date: targetDate,
         date: getDateStartFromProperty(p.Date),
         page_id: page.id,

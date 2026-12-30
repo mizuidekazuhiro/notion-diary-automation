@@ -77,6 +77,7 @@ export type StudyTotals = {
   sessions: number;
   lastUsedAt: string | null;
   ankiRevlogAuthoritative: boolean;
+  ankiAnswers: number | null;
   dataStatus: "observed" | "confirmed_zero" | "missing" | "parse_failed" | "partial";
 };
 
@@ -364,6 +365,8 @@ export function aggregateStudyPages(pages: Record<string, any>[]): StudyTotals {
     sessions,
     lastUsedAt,
     ankiRevlogAuthoritative: Boolean(authoritativeAnki),
+    ankiAnswers: authoritativeAnki && Number.isInteger(authoritativeAnki.properties?.["Review Count"]?.number)
+      && authoritativeAnki.properties["Review Count"].number >= 0 ? authoritativeAnki.properties["Review Count"].number : null,
     dataStatus: pages.length === 0 ? "missing"
       : effectivePages.some((page) => typeof page.properties?.["Duration Min"]?.number !== "number") ? "parse_failed"
       : minutes === 0 ? (authoritativeAnki ? "confirmed_zero" : "partial") : "observed",
@@ -437,6 +440,9 @@ async function syncDailyLogTotals(
     try { status = JSON.parse(getRichText(page, "Data Status JSON") || "{}"); } catch { /* replaced with explicit current source status */ }
     properties["Data Status JSON"] = richTextProperty(JSON.stringify({ ...status, study: {
       status: totals.dataStatus, scope: "recorded_sessions_only", anki_authoritative: totals.ankiRevlogAuthoritative,
+      target_date: targetDate,
+      day_start_hour: parseStudyDayStartHour(env.STUDY_DAY_START_HOUR, env.CANONICAL_DAY_BOUNDARY_HOUR),
+      anki_answers: totals.ankiAnswers,
       checked_at: new Date().toISOString(),
     } }));
   }

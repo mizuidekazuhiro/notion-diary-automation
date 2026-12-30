@@ -144,6 +144,7 @@ assert.deepEqual(aggregateStudyPages([legacyAnki, pcAnki, itojuku]), {
   sessions: 9,
   lastUsedAt: "2026-08-10T13:00:00.000Z",
   ankiRevlogAuthoritative: true,
+  ankiAnswers: null,
   dataStatus: "observed",
 });
 assert.deepEqual(aggregateStudyPages([legacyAnki, itojuku]), {
@@ -151,8 +152,18 @@ assert.deepEqual(aggregateStudyPages([legacyAnki, itojuku]), {
   sessions: 2,
   lastUsedAt: "2026-08-10T13:00:00.000Z",
   ankiRevlogAuthoritative: false,
+  ankiAnswers: null,
   dataStatus: "observed",
 });
+// Review Count is present only on the selected authoritative Anki page.
+const withReviews = (count: number) => ({
+  ...pcAnki, properties: { ...pcAnki.properties, "Review Count": { number: count } },
+});
+assert.equal(aggregateStudyPages([legacyAnki, withReviews(137), itojuku]).ankiAnswers, 137);
+assert.equal(aggregateStudyPages([withReviews(0)]).ankiAnswers, 0);
+assert.equal(aggregateStudyPages([withReviews(-1)]).ankiAnswers, null);
+assert.equal(aggregateStudyPages([withReviews(1.5)]).ankiAnswers, null);
+assert.equal(aggregateStudyPages([legacyAnki]).ankiAnswers, null);
 assert.equal(aggregateStudyPages([]).dataStatus, "missing");
 assert.equal(aggregateStudyPages([{ ...pcAnki, properties: { ...pcAnki.properties, "Duration Min": { number: 0 }, "Session Count": { number: 0 } } }]).dataStatus, "confirmed_zero");
 assert.equal(aggregateStudyPages([itojuku, itojuku]).minutes, 30);
