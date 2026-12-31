@@ -53,8 +53,11 @@ jobs:
           if [[ "$APPLY_EXPENSE_RECONCILIATION" == "true" ]]; then
             args+=(--apply)
           fi
+          export EXPENSE_RECONCILE_DIAGNOSTIC="$state/diagnostic.jsonl"
           if ! python -m scripts.reconcile_expenses "${args[@]}" >"$state/output.log" 2>&1; then
+            python -m scripts.expense_reconcile_diagnostic "$state/diagnostic.jsonl" || echo "Expense diagnostic unavailable; outcome remains unknown."
             echo "::error::Expense reconciliation failed. Run the local audit for private diagnostics."
             exit 1
           fi
+          python -m scripts.expense_reconcile_diagnostic "$state/diagnostic.jsonl" || echo "Expense diagnostic unavailable; outcome remains unknown."
           echo 'Expense reconciliation finished successfully.'

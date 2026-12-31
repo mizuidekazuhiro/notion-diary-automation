@@ -197,23 +197,39 @@ def worker_rebuild(day):
 
 
 def main():
+    from scripts.expense_reconcile_diagnostic import Diagnostic
+    audit = Diagnostic(os.environ.get("EXPENSE_RECONCILE_DIAGNOSTIC"))
+    try:
+        return _main(audit)
+    except BaseException as error:
+        audit.failure(error)
+        raise
+
+
+def _main(audit):
     if os.name == "nt" and os.environ.get("GITHUB_ACTIONS") != "true":
-        return _reconcile(None)
+        return _reconcile(None, audit)
     from scripts.expense_checkpoint import Batch
     batch = Batch()
     try:
-        return _reconcile(batch)
+        return _reconcile(batch, audit)
+    except BaseException as error:
+        audit.failure(error)
+        raise
     finally:
+        audit.step("GATE_CLOSE")
         batch.close()
+        audit.step("GATE_CLOSE_RETURNED")
 
 
-def _reconcile(batch):
+def _reconcile(batch, audit):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--verify-page")
     args = parser.parse_args()
     if batch is not None:
+        audit.step("GATE_START")
         batch.start(args.apply)
     state = args.state_dir.resolve(strict=True)
     logging.basicConfig(
@@ -230,6 +246,7 @@ def _reconcile(batch):
     total_prop = os.getenv("DAILY_LOG_EXPENSES_TOTAL_PROPERTY_NAME", "Expenses total")
     relation_prop = os.getenv("DAILY_LOG_EXPENSES_RELATION_PROPERTY_NAME", "Expenses")
     notion = Notion(token)
+    audit.step("READ_SCHEMAS")
     schemas = [notion.read("GET", f"/databases/{key}")["properties"] for key in (expenses_db, diary_db)]
     expense_schema, diary_schema = schemas
     for schema, required in [(expense_schema, {date_prop: "date", received_prop: "date", amount_prop: "number"}),
@@ -237,15 +254,18 @@ def _reconcile(batch):
         if any((schema.get(k) or {}).get("type") != v for k, v in required.items()):
             raise RuntimeError("expense_reconcile_schema_mismatch")
     title = next(k for k, v in diary_schema.items() if v["type"] == "title")
+    audit.step("READ_EXPENSES")
     expenses = notion.database(expenses_db, expense_schema, (
         date_prop, received_prop, amount_prop, "Income", "FamilyCard", "F", "Currency",
     ))
     logging.info("expense_reconcile_expense_scan_complete rows=%s", len(expenses))
     expense_count = sum(not is_income(page["properties"]) for page in expenses)
+    audit.step("READ_DAILY_LOG")
     daily = notion.database(diary_db, diary_schema, (
         title, "Date", "Target Date", total_prop, relation_prop, "Diary", "Today advice", "Weather",
         "Mail ID", "Location summary (GPT)", "Meal Photos", "Mood", "Notes",
     ))
+    audit.step("COMPARE")
     missing_ids, held_days = set(), set()
     expected, attribution = expected_expenses(expenses, day_start_hour(), date_prop, received_prop, amount_prop, missing_ids)
     candidates = daily_candidates(daily, title)
@@ -271,6 +291,7 @@ def _reconcile(batch):
         "actually_linked_to_wrong_day": len(misattributed),
         "duplicate_daily_dates": sum(len(pages) > 1 for pages in candidates.values()),
     }
+    audit.step("PLAN")
     priority = set()
     if args.verify_page:
         probe = attribution[args.verify_page]
@@ -301,12 +322,16 @@ def _reconcile(batch):
     for change in ordered:
         try:
             if change["date"] in held_days:
+                audit.step("INPUT_HOLD", change["date"])
                 raise RuntimeError("expense_amount_unknown")
+            audit.step("WRITE_INTENT", change["date"])
             result = worker_rebuild(change["date"]) if batch is None else batch.submit(change, worker_rebuild)
+            audit.step("REPLY_RECEIVED" if batch is None else "ACK_VALIDATED", change["date"])
             outcomes.append({"date": change["date"], "total": result["expenses_total"],
                              "relation": result["expenses_page_ids"], "status": "rebuilt"})
             consecutive_failures = 0
         except (requests.RequestException, RuntimeError, ValueError) as error:
+            audit.failure(error)
             reason = str(error) if isinstance(error, RuntimeError) else type(error).__name__
             outcomes.append({"date": change["date"], "status": "failed", "reason": reason})
             consecutive_failures += 1
@@ -320,6 +345,7 @@ def _reconcile(batch):
     failed = sum(item["status"] == "failed" for item in outcomes)
     print(json.dumps({"rebuilt": len(outcomes) - failed, "failed": failed, "pending": len(ordered) - len(outcomes)}), flush=True)
     logging.info("expense_reconcile_finished rebuilt=%s failed=%s pending=%s", len(outcomes) - failed, failed, len(ordered) - len(outcomes))
+    audit.step("COMPLETE")
     if failed:
         raise SystemExit(1)
 
